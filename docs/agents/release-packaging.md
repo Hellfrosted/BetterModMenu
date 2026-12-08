@@ -1,24 +1,43 @@
-# Release And Packaging
+# Release and packaging
 
-Last updated: 2026-05-01
+Rules for the mod manifest and release artifacts. Commands and pipeline
+mechanics live in [BUILDING.md](../../BUILDING.md); this file is the
+short policy summary agents should check before touching release files.
 
-## Mod Manifest
+## Mod manifest
 
-- Keep `BetterModMenu.json` aligned with release changes.
+- Keep `BetterModMenu.json` aligned with release changes. Its `version`
+  is the single source of truth: assembly versions and the zip name are
+  derived from it, and the release tag must match it.
 - Preserve the mod id `BetterModMenu` unless explicitly asked to change it.
-- `affects_gameplay` should remain `false` unless the mod starts changing gameplay behavior.
+- `affects_gameplay` stays `false` unless the mod starts changing
+  gameplay behavior.
+- `min_game_version` and the pinned `Book.StS2.RefLib` version in
+  `BetterModMenu.csproj` move together when the targeted game version
+  changes.
 
-## Packaging
+## Packaging rules
 
-- Packaging is controlled by the `PackageModOnBuild` MSBuild property.
-- Packaging copies `BetterModMenu.dll` and `BetterModMenu.json` into a versioned zip under `artifacts/`.
-- Cloud-capable packaging is controlled separately by `IncludeCloudFeatures=true`; default release artifacts must remain local-only.
-- Cloud-capable archives use the `_cloud` suffix so they remain optional alongside the default artifact.
-- The Nexus upload workflow intentionally selects the default `BetterModMenu_v*.zip` archive and excludes `*_cloud.zip` sidecars.
-- Nexus file descriptions should stay short: an automated upload line, the GitHub release URL, and a `Tested on <game version>` placeholder. Keep the player-facing changelog on the Nexus changelog tab instead.
-- Do not update generated artifacts unless the user asks for a release or packaging task.
+- The shipped artifact is exactly `BetterModMenu.dll` +
+  `BetterModMenu.json`. Nothing else belongs in the zip or the Workshop
+  `content` folder (the upload target enforces this).
+- Default release artifacts are local-only (no cloud features).
+  Cloud-capable builds are opt-in, use the `_cloud` suffix, stay manual,
+  and are never produced by CI.
+- Do not update generated artifacts unless asked for a release or
+  packaging task.
+- Nexus descriptions stay short: an automated upload line, the GitHub
+  release URL, and a `Tested on <game version>` placeholder. The
+  player-facing changelog lives on the Nexus changelog tab.
 
 ## Distribution
 
-- GitHub releases can be mirrored to Nexus Mods through `.github/workflows/publish-nexus-release.yml`.
-- Do not handle credentials, tokens, or session exports in repo files or markdown.
+- GitHub Releases are the canonical channel (checksums + attestation
+  live there); Nexus mirrors them via
+  `.github/workflows/publish-nexus-release.yml`.
+- Steam Workshop uploads are approval-gated (`steam-publish`
+  environment). Steam secrets are environment secrets, never repo-level
+  secrets, and never appear in repo files or markdown.
+- Release builds always use the reference assemblies; local builds
+  against the real `sts2.dll` produce different bytes by design (see
+  [BUILDING.md](../../BUILDING.md)).

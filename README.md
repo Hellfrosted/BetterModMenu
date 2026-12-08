@@ -25,24 +25,24 @@ Better Mod Menu extends the [Slay the Spire 2](https://store.steampowered.com/ap
 2. Extract `BetterModMenu.dll` and `BetterModMenu.json` into your Slay the Spire 2 `mods` folder.
 3. Launch the game and open Slay the Spire 2's built-in `Modding` screen. Better Mod Menu's `Profile`, `Group`, `Backup`, `CSV`, `Logs`, `Style`, and `Help` controls appear there.
 
-## Where To Find It
+## Using It
 
-Better Mod Menu does not add a separate title-screen button. Open the base game's `Modding` screen, then use the Better Mod Menu controls added to that screen.
+Better Mod Menu does not add a separate title-screen button. Open the base game's `Modding` screen, then use the controls added to that screen:
 
-## In-Game Controls
-
-- `Profile` chooses a saved mod setup. Switching profiles turns mods on or off to match that setup.
-- `New` copies the mods that are enabled right now into a new profile. `Rename`/`Edit` changes the selected profile name. `Del` deletes the selected profile, but it does not uninstall mods.
-- `Portable Mode` saves Better Mod Menu data beside the mod files. Leave it off for the normal game save folder; turn it on when you want the same setup to travel with a copied game or mod folder.
-- `Backup` saves copies of profiles, groups, and the game's current enabled-mod settings. Mods installed from Steam Workshop include their Workshop links in the settings backup.
-- `Load` shows available Better Mod Menu profile and group backups, newest first, and restores the one you choose. Installed mod files are not changed.
-- `CSV` creates a spreadsheet-friendly installed-mod list with names, versions, enabled state, group names, and Steam Workshop links when available.
-- `Logs` opens the newest discovered Better Mod Menu log with warnings and errors highlighted. The log viewer can show or hide debug, info, warning, error, and unclassified lines. `Copy Report` places the mod version, platform/runtime details, log path, and displayed log tail on the clipboard for bug reports. Its `Open Folder` button opens the folder containing that log through the operating system file manager.
-- `Style` opens the compact mod-name color editor. Use it to turn name styling on or off, keep or disable default tag colors, set a supported Steam Workshop tag color, or set a one-mod color override by mod id or displayed name.
-- `Help` reopens the tutorial popup.
-- `Group` plus `Add` creates a custom group label. Use each mod row's group picker to put mods in that group.
-- Group headers can collapse the section, move or rename the group, delete only the group label, or enable/disable every mod in the group.
-- Select a mod and use `Alias / Notes` in its detail panel to record a personal name, compatibility reminder, or setup note. This metadata is searchable and included in backups and CSV exports; it does not rename or modify the installed mod.
+- **`Profile`** chooses a saved mod setup. Switching profiles turns mods on or off to match that setup.
+  - `New` copies the mods that are enabled right now into a new profile.
+  - `Rename`/`Edit` changes the selected profile name.
+  - `Del` deletes the selected profile, but it does not uninstall mods.
+- **`Portable Mode`** saves Better Mod Menu data beside the mod files. Leave it off for the normal game save folder; turn it on when you want the same setup to travel with a copied game or mod folder.
+- **`Backup`** saves copies of profiles, groups, and the game's current enabled-mod settings. Mods installed from Steam Workshop include their Workshop links in the settings backup.
+- **`Load`** shows available Better Mod Menu profile and group backups, newest first, and restores the one you choose. Installed mod files are not changed.
+- **`CSV`** creates a spreadsheet-friendly installed-mod list with names, versions, enabled state, group names, and Steam Workshop links when available.
+- **`Logs`** opens the newest discovered Better Mod Menu log with warnings and errors highlighted. The log viewer can show or hide debug, info, warning, error, and unclassified lines. `Copy Report` places the mod version, platform/runtime details, log path, and displayed log tail on the clipboard for bug reports. Its `Open Folder` button opens the folder containing that log through the operating system file manager.
+- **`Style`** opens the compact mod-name color editor. Use it to turn name styling on or off, keep or disable default tag colors, set a supported Steam Workshop tag color, or set a one-mod color override by mod id or displayed name.
+- **`Help`** reopens the tutorial popup.
+- **`Group`** plus `Add` creates a custom group label. Use each mod row's group picker to put mods in that group.
+  - Group headers can collapse the section, move or rename the group, delete only the group label, or enable/disable every mod in the group.
+- Select a mod and use **`Alias / Notes`** in its detail panel to record a personal name, compatibility reminder, or setup note. This metadata is searchable and included in backups and CSV exports; it does not rename or modify the installed mod.
 - Steam Workshop mods with recognized tags get colored names automatically. Local mods and untagged Workshop mods keep the normal name unless configured with `Style` or in save data.
 
 ## Notes
@@ -74,8 +74,18 @@ In cloud-capable builds, the in-game `Cloud` action sets or clears the synced mi
 
 Before joining a multiplayer game, every player should use the same Slay the Spire 2 version and match each gameplay mod's id, version, enabled state, and top-to-bottom order. Restart the game after changing the list. Better Mod Menu makes the order and exported CSV easier to compare, but it does not override dependency ordering, synchronize files between players, or make different mod versions compatible.
 
-Mod name styles are saved in the same profile file. The in-game `Style` editor covers common color editing for supported Steam Workshop tags and per-mod overrides. The canonical Steam Workshop tags are exactly: `<none selected>`, `Acts`, `Ancients`, `Audio`, `Cards`, `Characters`, `Cosmetics`, `Events`, `Expansion`, `Extensions`, `Humor`, `Modifiers`, `Monsters`, `Potions`, `QoL`, `Relics`, `Rooms`, `Tools & APIs`, `Utility`, and `Misc`. `ModFormats` targets a specific mod id or displayed mod name and wins before tag formatting, which is useful for favorite-mod easter eggs. Then `DisabledTags` removes supported tags, `TagFormats` overrides the remaining supported tag formats, and the effective `TagPriority` picks which matching tag wins. Custom normalized priority entries are tried first, then the default priority order is used as fallback, including when `UseDefaultTagFormats` is `false`. Common mechanical aliases normalize to canonical tags, such as `Quality of Life` to `QoL`, `Tools and APIs` to `Tools & APIs`, singular forms like `Card` to `Cards`, and `Miscellaneous` to `Misc`. Unsupported tag names are ignored. Values can be any Godot RichTextLabel BBCode template that includes `{name}`, or a bare hex color.
-Set `Enabled` to `false` to keep the vanilla text and skip Workshop tag lookups.
+## Mod Name Styles
+
+Mod name styles are saved in the same profile file. The in-game `Style` editor covers common color editing for supported Steam Workshop tags and per-mod overrides.
+
+- The canonical Steam Workshop tags are exactly: `<none selected>`, `Acts`, `Ancients`, `Audio`, `Cards`, `Characters`, `Cosmetics`, `Events`, `Expansion`, `Extensions`, `Humor`, `Modifiers`, `Monsters`, `Potions`, `QoL`, `Relics`, `Rooms`, `Tools & APIs`, `Utility`, and `Misc`.
+- `ModFormats` targets a specific mod id or displayed mod name and wins before tag formatting — useful for favorite-mod easter eggs.
+- Then `DisabledTags` removes supported tags, `TagFormats` overrides the remaining supported tag formats, and the effective `TagPriority` picks which matching tag wins.
+- Custom normalized priority entries are tried first, then the default priority order is used as fallback, including when `UseDefaultTagFormats` is `false`.
+- Common mechanical aliases normalize to canonical tags, such as `Quality of Life` to `QoL`, `Tools and APIs` to `Tools & APIs`, singular forms like `Card` to `Cards`, and `Miscellaneous` to `Misc`.
+- Unsupported tag names are ignored.
+- Values can be any Godot RichTextLabel BBCode template that includes `{name}`, or a bare hex color.
+- Set `Enabled` to `false` to keep the vanilla text and skip Workshop tag lookups.
 
 ```json
 "ModNameStyles": {
@@ -100,62 +110,19 @@ Set `Enabled` to `false` to keep the vanilla text and skip Workshop tag lookups.
 }
 ```
 
-## Build
+## Building
 
-Requires Godot 4, .NET 9, and access to `sts2.dll`.
+Requires Godot 4 and .NET 9 (the exact SDK is pinned in `global.json`). With a local game install:
 
 ```powershell
 dotnet build BetterModMenu.csproj -p:Sts2DllPath="C:\path\to\sts2.dll"
 ```
 
-To package the mod during build:
+Without one, the build automatically uses the pinned reference assemblies — the same mode CI uses. See [BUILDING.md](BUILDING.md) for packaging, reproducible release builds, checksums, and the Steam Workshop pipeline.
 
-```powershell
-dotnet build BetterModMenu.csproj -p:Sts2DllPath="C:\path\to\sts2.dll" -p:PackageModOnBuild=true
-```
+## Credits
 
-Packaged archives are written to `artifacts/`.
-
-To refresh a Steam Workshop uploader workspace during build:
-
-```powershell
-dotnet build BetterModMenu.csproj -p:Sts2DllPath="C:\path\to\sts2.dll" -p:ModUploaderWorkshopDir="E:\dev\STS2 mod\ModUploader-win-x64\workshop\BetterModMenu"
-```
-
-This copies the built `BetterModMenu.dll` and `BetterModMenu.json` into the
-workspace `content` folder, leaving `workshop.json`, preview images, screenshots,
-and `mod_id.txt` in place. `ModUploaderWorkshopDir` must point to the workshop
-root that contains `workshop.json`, not the `content` folder itself. You can
-also set `MOD_UPLOADER_WORKSHOP_DIR` instead of passing the build property every
-time.
-
-To build, refresh the ModUploader workspace content, and upload to Steam Workshop
-from this repo without changing into the ModUploader directory:
-
-```powershell
-dotnet build BetterModMenu.csproj -t:UploadSteamWorkshop -p:Sts2DllPath="C:\path\to\sts2.dll"
-```
-
-By default, `UploadSteamWorkshop` looks for the uploader beside this repo at
-`..\ModUploader-win-x64\ModUploader.exe` and uses
-`..\ModUploader-win-x64\workshop\BetterModMenu`. Override those paths with:
-
-```powershell
-dotnet build BetterModMenu.csproj -t:UploadSteamWorkshop -p:Sts2DllPath="C:\path\to\sts2.dll" -p:ModUploaderRoot="E:\dev\STS2 mod\ModUploader-win-x64" -p:ModUploaderWorkshopDir="E:\dev\STS2 mod\ModUploader-win-x64\workshop\BetterModMenu"
-```
-
-`UploadSteamWorkshop` is explicit-only; ordinary `dotnet build` commands do not
-upload to Steam. Use the Windows `dotnet` command from PowerShell or Windows
-Terminal for real uploads; WSL path handoff to `ModUploader.exe` is not verified.
-The upload target fails if the workspace `content` folder contains files other
-than `BetterModMenu.dll` and `BetterModMenu.json`, so stale files are not
-published by accident.
-
-Cloud-capable builds are opt-in and produce a separate `_cloud` archive:
-
-```powershell
-dotnet build BetterModMenu.csproj -p:Sts2DllPath="C:\path\to\sts2.dll" -p:PackageModOnBuild=true -p:IncludeCloudFeatures=true
-```
+Thanks to [Downfall](https://github.com/lamali292/Downfall) and [IntoTheSpireverse](https://github.com/Shadowfall-Team/IntoTheSpireverse) for the CI/Steam Workshop release flow this project's pipeline is based on, and to MegaCrit for making a great game.
 
 ## License
 

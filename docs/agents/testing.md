@@ -1,24 +1,36 @@
 # Testing
 
-Last updated: 2026-05-01
-
 ## Framework
 
-- Tests use MSTest in `BetterModMenu.Tests/`.
-- Prefer focused tests around pure rules, manifest scanning, persistence normalization, and path behavior.
-- Keep tests independent of Slay the Spire 2 and Godot runtime when possible.
+- MSTest in `BetterModMenu.Tests/`.
+- Tests cover pure rules, manifest scanning, persistence normalization,
+  and path behavior. Keep them independent of the Slay the Spire 2 and
+  Godot runtimes: the test project links source files directly instead
+  of referencing the game.
 
-## When To Add Tests
+## When to add tests
 
-- Add or update tests for changes to group/profile rules, manifest parsing, save-data normalization, and path safety.
-- For UI patch changes that are hard to automate, extract pure logic into testable helpers when it is a small, natural fit.
+- Changes to group/profile rules, manifest parsing, save-data
+  normalization, or path safety.
+- UI patch changes that are hard to automate: extract pure logic into a
+  testable helper when that is a small, natural fit.
 
-## Verification
+## Invariants over examples
 
-Use:
+For saved ordering, groups, and profile state, state the invariant and
+generate bounded inputs instead of relying on one example: a fixed seed,
+a bounded case loop, and a failure message naming the case and the
+offending values. Follow
+[InvariantTests.cs](../../BetterModMenu.Tests/InvariantTests.cs) and the
+`test-behaviour` playbook in `.agents/skills/`.
+
+## Running
 
 ```bash
 dotnet test BetterModMenu.Tests/BetterModMenu.Tests.csproj
 ```
 
-If tests cannot run, report the command attempted and the blocking error.
+Use the solution-level `dotnet test BetterModMenu.sln` when changes
+cross project boundaries. If tests cannot run, report the command
+attempted and the exact blocking error (see
+[workflow.md](workflow.md#verification-receipts)).
