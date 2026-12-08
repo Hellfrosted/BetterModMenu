@@ -4,6 +4,11 @@ on:
   release:
     types:
       - published
+  # Releases created by release.yml with GITHUB_TOKEN do not fire `release:` events,
+  # so also run after a successful Release workflow run.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag_name:
@@ -16,7 +21,7 @@ permissions:
 jobs:
   upload:
     name: Upload release asset to Nexus Mods
-    if: github.event_name != 'release' || github.event.release.prerelease == false
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || (github.event_name == 'release' && github.event.release.prerelease == false)
     runs-on: ubuntu-latest
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -26,10 +31,13 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG_WORKFLOW_RUN: ${{ github.event.workflow_run.head_branch }}
         shell: bash
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == "release" ]]; then
             tag="${{ github.event.release.tag_name }}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_run" ]]; then
+            tag="$TAG_WORKFLOW_RUN"
           else
             tag="${{ inputs.tag_name }}"
           fi

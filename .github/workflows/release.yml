@@ -1,0 +1,121 @@
+name: Release
+
+# Builds the mod from a vX.Y.Z tag (or a manually supplied existing tag),
+# verifies the build is reproducible, attests its provenance, and publishes
+# the GitHub release. Steam Workshop upload is a separate workflow
+# (steam-workshop.yml) that runs afterwards; Nexus mirroring is handled by
+# publish-nexus-release.yml via workflow_run.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build (e.g. v1.1.6)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    name: Build, verify, attest, publish GitHub release
+    runs-on: ubuntu-24.04
+    environment: release
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+    steps:
+      - name: Resolve and validate tag
+        id: tag
+        env:
+          TAG_INPUT: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          TAG="$TAG_INPUT"
+          if ! echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Tag must be vX.Y.Z, got '$TAG'"; exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+
+      - name: Assert tag matches BetterModMenu.json version
+        run: |
+          JSON_VERSION="$(jq -r .version BetterModMenu.json)"
+          if [[ "$JSON_VERSION" != "$VERSION" ]]; then
+            echo "Tag version '$VERSION' does not match BetterModMenu.json version '$JSON_VERSION'"; exit 1
+          fi
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('BetterModMenu.csproj', 'global.json') }}
+          restore-keys: |
+            nuget-
+
+      # Builds in this directory (leaving the packaged zip in artifacts/) and
+      # again in a copy at a different path; fails unless DLL and zip match.
+      - name: Build twice at different paths and compare hashes
+        run: bash .github/scripts/verify-reproducible.sh
+
+      - name: Stage release assets and generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets/unpacked
+          ZIP_PATH="$(find artifacts -maxdepth 1 -name 'BetterModMenu_v*.zip' ! -name '*_cloud.zip' | head -n 1)"
+          if [[ -z "$ZIP_PATH" ]]; then
+            echo "Packaged zip not found under artifacts/"; exit 1
+          fi
+          ZIP_NAME="$(basename "$ZIP_PATH")"
+          ENTRY_COUNT="$(python3 -c 'import sys, zipfile; print(len(zipfile.ZipFile(sys.argv[1]).namelist()))' "$ZIP_PATH")"
+          if [[ "$ENTRY_COUNT" != "2" ]]; then
+            echo "Expected exactly 2 files in $ZIP_NAME, found $ENTRY_COUNT"; exit 1
+          fi
+          cp "$ZIP_PATH" release-assets/
+          unzip -q "$ZIP_PATH" -d release-assets/unpacked
+          test -f release-assets/unpacked/BetterModMenu.dll
+          test -f release-assets/unpacked/BetterModMenu.json
+          (
+            cd release-assets/unpacked
+            sha256sum BetterModMenu.dll BetterModMenu.json
+          ) > release-assets/SHA256SUMS
+          (
+            cd release-assets
+            sha256sum "$ZIP_NAME"
+          ) >> release-assets/SHA256SUMS
+          cat release-assets/SHA256SUMS
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/${{ env.ZIP_NAME }}
+            release-assets/SHA256SUMS
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$TAG" \
+            "release-assets/$ZIP_NAME" \
+            release-assets/SHA256SUMS \
+            --repo "${{ github.repository }}" \
+            --verify-tag \
+            --title "Better Mod Menu $TAG" \
+            --generate-notes

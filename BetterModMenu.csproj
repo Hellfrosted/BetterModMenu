@@ -6,6 +6,24 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefaultItemExcludes>$(DefaultItemExcludes);BetterModMenu.Tests\**;decompiled\**</DefaultItemExcludes>
+    <Deterministic>true</Deterministic>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <AppOutputBase>$([MSBuild]::EnsureTrailingSlash('$(MSBuildProjectDirectory)'))</AppOutputBase>
+  </PropertyGroup>
+
+  <!-- Reproducible Release builds: remap source paths to a fixed token so the output does not depend on the checkout path. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <PathMap>$(AppOutputBase)=/_/bettermodmenu</PathMap>
+  </PropertyGroup>
+
+  <!-- Single source of version truth: BetterModMenu.json (also parsed again by the PackageMod target for the zip name). -->
+  <PropertyGroup>
+    <ModManifestVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/BetterModMenu.json')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</ModManifestVersion>
+    <Version Condition="'$(ModManifestVersion)' != ''">$(ModManifestVersion)</Version>
+    <AssemblyVersion Condition="'$(ModManifestVersion)' != ''">$(ModManifestVersion).0</AssemblyVersion>
+    <FileVersion Condition="'$(ModManifestVersion)' != ''">$(ModManifestVersion).0</FileVersion>
+    <InformationalVersion Condition="'$(ModManifestVersion)' != ''">$(ModManifestVersion)</InformationalVersion>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -19,21 +37,31 @@
     <Sts2DllPath Condition="'$(Sts2DllPath)' == '' and '$(STS2_DLL_PATH)' != ''">$(STS2_DLL_PATH)</Sts2DllPath>
     <ModUploaderRoot Condition="'$(ModUploaderRoot)' == '' and '$(MOD_UPLOADER_ROOT)' != ''">$(MOD_UPLOADER_ROOT)</ModUploaderRoot>
     <ModUploaderWorkshopDir Condition="'$(ModUploaderWorkshopDir)' == '' and '$(MOD_UPLOADER_WORKSHOP_DIR)' != ''">$(MOD_UPLOADER_WORKSHOP_DIR)</ModUploaderWorkshopDir>
+    <Sts2RefLibVersion Condition="'$(Sts2RefLibVersion)' == ''">0.107.1</Sts2RefLibVersion>
+    <DeterministicZipTimestamp Condition="'$(DeterministicZipTimestamp)' == ''">2020-01-01T00:00:00Z</DeterministicZipTimestamp>
+    <DeterministicZipPython Condition="'$(DeterministicZipPython)' == '' and '$(OS)' == 'Windows_NT'">python</DeterministicZipPython>
+    <DeterministicZipPython Condition="'$(DeterministicZipPython)' == ''">python3</DeterministicZipPython>
   </PropertyGroup>
 
   <Target Name="CheckSts2Dll" BeforeTargets="ResolveAssemblyReferences">
-    <Error Condition="'$(Sts2DllPath)' == '' or !Exists('$(Sts2DllPath)')" Text="sts2.dll not found. Set STS2_DLL_PATH or pass -p:Sts2DllPath=&quot;C:\path\to\sts2.dll&quot; when building BetterModMenu." />
+    <Warning Condition="'$(Sts2DllPath)' != '' and !Exists('$(Sts2DllPath)')" Text="sts2.dll not found at '$(Sts2DllPath)'; falling back to Book.StS2.RefLib $(Sts2RefLibVersion) reference assemblies." />
+    <Message Condition="'$(Sts2DllPath)' == ''" Text="Sts2DllPath not set; building against Book.StS2.RefLib $(Sts2RefLibVersion) reference assemblies." Importance="low" />
   </Target>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(Sts2DllPath)' != '' and Exists('$(Sts2DllPath)')">
     <Reference Include="sts2">
       <HintPath>$(Sts2DllPath)</HintPath>
       <Private>False</Private>
     </Reference>
   </ItemGroup>
 
+  <!-- Portable/CI builds: compile against the published reference assemblies when no game install is available. -->
+  <ItemGroup Condition="'$(Sts2DllPath)' == '' or !Exists('$(Sts2DllPath)')">
+    <PackageReference Include="Book.StS2.RefLib" Version="[$(Sts2RefLibVersion)]" PrivateAssets="all" ExcludeAssets="runtime" />
+  </ItemGroup>
+
   <ItemGroup>
-    <PackageReference Include="Lib.Harmony" Version="2.3.3" />
+    <PackageReference Include="Lib.Harmony" Version="[2.3.3]" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Localization\*.json" />
@@ -55,7 +83,7 @@
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModStagingDir)" />
     <Copy SourceFiles="$(ProjectDir)BetterModMenu.json" DestinationFolder="$(ModStagingDir)" />
 
-    <ZipDirectory SourceDirectory="$(ModStagingDir)" DestinationFile="$(ZipFilePath)" Overwrite="true" />
+    <Exec Command="&quot;$(DeterministicZipPython)&quot; &quot;$(ProjectDir)scripts/make_zip.py&quot; &quot;$(ArtifactsDir)$(BaseZipName)&quot; &quot;$(ZipFilePath)&quot; &quot;$(DeterministicZipTimestamp)&quot;" />
     
     <RemoveDir Directories="$(ModStagingDir)" />
     

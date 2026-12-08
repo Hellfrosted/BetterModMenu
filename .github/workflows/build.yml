@@ -1,0 +1,44 @@
+name: Build
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: build (reference assemblies) + reproducibility check
+    runs-on: ubuntu-24.04
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('BetterModMenu.csproj', 'global.json') }}
+          restore-keys: |
+            nuget-
+
+      # No game install on the runner: the build compiles against the pinned
+      # Book.StS2.RefLib reference assemblies (see BetterModMenu.csproj).
+      # The script builds twice at two different paths and fails unless the
+      # DLL and zip are bit-identical.
+      - name: Build twice at different paths and compare hashes
+        run: bash .github/scripts/verify-reproducible.sh
