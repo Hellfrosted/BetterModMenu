@@ -56,6 +56,37 @@ internal static class ModdingScreenInfoPanelOps
                 providerName), affectsGameplay);
     }
 
+    // Save glue: ProfileManager.TrySaveModAnnotation has no tags param yet (not owned here),
+    // so normalize + prune + rollback via the public ModAnnotations dictionary + SaveInMemoryState.
+    // Integrator: fold into ProfileManager.TrySaveModAnnotation(modId, alias, notes, tags, ...).
+    private static bool TrySaveAnnotationWithTags(string modId, string? alias, string? notes, string? tagsText, out string? error)
+    {
+        error = null;
+        if (!ModAnnotationRules.TryNormalize(alias, notes, tagsText, out ModAnnotation annotation, out error))
+            return false;
+
+        bool hadPrevious = ProfileManager.ModAnnotations.TryGetValue(modId, out ModAnnotation? previous);
+        var previousCopy = previous == null
+            ? null
+            : new ModAnnotation { Alias = previous.Alias, Notes = previous.Notes, Tags = previous.Tags == null ? new List<string>() : new List<string>(previous.Tags) };
+
+        if (ModAnnotationRules.IsEmpty(annotation))
+            ProfileManager.ModAnnotations.Remove(modId);
+        else
+            ProfileManager.ModAnnotations[modId] = annotation;
+
+        if (ProfileManager.SaveInMemoryState())
+            return true;
+
+        if (hadPrevious && previousCopy != null)
+            ProfileManager.ModAnnotations[modId] = previousCopy;
+        else
+            ProfileManager.ModAnnotations.Remove(modId);
+
+        error = ProfileManager.LastPersistenceError;
+        return false;
+    }
+
     public static void ReserveDescriptionActionArea(Control? description)
     {
         if (description == null)
@@ -175,9 +206,9 @@ internal static class ModdingScreenInfoPanelOps
                 screen,
                 FindSelectedModName(screen, modId),
                 ProfileManager.GetModAnnotation(modId),
-                (alias, notes) =>
+                (alias, notes, tags) =>
                 {
-                    if (!ProfileManager.TrySaveModAnnotation(modId, alias, notes, out string? error))
+                    if (!TrySaveAnnotationWithTags(modId, alias, notes, tags, out string? error))
                     {
                         ModdingScreenDialogs.ShowInfoDialog(
                             screen,
@@ -232,6 +263,8 @@ internal static class ModdingScreenInfoPanelOps
                 preview = preview[..97] + "...";
             tooltip += "\n" + ModdingScreenText.Get(BmmText.DialogAnnotationNotes, "Notes") + ": " + preview;
         }
+        if (ModAnnotationRules.HasTags(annotation))
+            tooltip += "\n" + ModdingScreenText.Get("DIALOG.ANNOTATION.TAGS", "Tags") + ": " + ModAnnotationRules.FormatTags(annotation.Tags);
 
         return tooltip;
     }

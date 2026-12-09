@@ -38,6 +38,8 @@ public class ModAnnotation
 {
     public string Alias { get; set; } = string.Empty;
     public string Notes { get; set; } = string.Empty;
+    // Additive: old save files without Tags load as empty (null from JSON is treated as empty).
+    public List<string> Tags { get; set; } = new();
 }
 
 public class ModNameStyleSettings

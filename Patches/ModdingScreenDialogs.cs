@@ -463,7 +463,7 @@ internal static class ModdingScreenDialogs
         NModdingScreen screen,
         string modName,
         ModAnnotation annotation,
-        Func<string, string, bool> onConfirmed)
+        Func<string, string, string, bool> onConfirmed)
     {
         var popup = new ConfirmationDialog
         {
@@ -509,15 +509,30 @@ internal static class ModdingScreenDialogs
         ModdingScreenVanillaStyle.ApplyTextEdit(notesInput);
         body.AddChild(notesInput);
 
-        popup.AddChild(CreateStyledDialogShell(body, 660, 340));
+        // Plain comma-separated tags field; pill editor/suggestions deferred.
+        var tagsLabel = CreateReadableBodyLabel(T("DIALOG.ANNOTATION.TAGS", "Tags"), 18);
+        tagsLabel.SizeFlagsVertical = Control.SizeFlags.Fill;
+        body.AddChild(tagsLabel);
+        var tagsInput = new LineEdit
+        {
+            Text = ModAnnotationRules.FormatTags(annotation.Tags),
+            PlaceholderText = T("DIALOG.ANNOTATION.TAGS_PLACEHOLDER", "Comma-separated tags, e.g. multiplayer, keep-on..."),
+            TooltipText = T("DIALOG.ANNOTATION.TAGS_TOOLTIP", "Personal tags for this mod. Separate with commas; duplicates are removed."),
+            MaxLength = ModAnnotationRules.MaxTagsTextLength,
+            CustomMinimumSize = new Vector2(620, 0)
+        };
+        ModdingScreenVanillaStyle.ApplyLineEdit(tagsInput);
+        body.AddChild(tagsInput);
+
+        popup.AddChild(CreateStyledDialogShell(body, 660, 400));
         popup.Confirmed += () =>
         {
-            if (onConfirmed(aliasInput.Text, notesInput.Text))
+            if (onConfirmed(aliasInput.Text, notesInput.Text, tagsInput.Text))
                 popup.Hide();
         };
         ApplyReadableDialogButtons(popup, 20);
         screen.AddChild(popup);
-        popup.PopupCentered(new Vector2I(720, 500));
+        popup.PopupCentered(new Vector2I(720, 560));
     }
 
     // Paste a mod-list CSV: previews counts and changes live (capped input, so a huge

@@ -2443,6 +2443,153 @@ public class LogicTests
         }
     }
 
+    // ===== Tags + multi-select (P3) =====
+    // Selection set/range ops live on ModdingScreenSession (Godot-dependent file, not
+    // linked into this test project), so tag rules are the unit-tested pure part here.
+
+    [TestMethod]
+    public void NormalizeTags_SplitsTrimsAndDedupesCaseInsensitivelyPreservingFirstCasing()
+    {
+        var tags = ModAnnotationRules.NormalizeTags("  QoL, multiplayer ,QOL, , Keep-On ,multiplayer ,");
+
+        CollectionAssert.AreEqual(new[] { "QoL", "multiplayer", "Keep-On" }, tags);
+        Assert.AreEqual("QoL, multiplayer, Keep-On", ModAnnotationRules.FormatTags(tags));
+        Assert.AreEqual(0, ModAnnotationRules.NormalizeTags((string?)null).Count);
+        Assert.AreEqual(0, ModAnnotationRules.NormalizeTags((IEnumerable<string>?)null).Count);
+        Assert.AreEqual(0, ModAnnotationRules.NormalizeTags(" , ,").Count);
+    }
+
+    [TestMethod]
+    public void NormalizeTags_CapsCountAndPerTagLength()
+    {
+        string manyTags = string.Join(",", Enumerable.Range(0, 40).Select(index => "tag" + index));
+        var capped = ModAnnotationRules.NormalizeTags(manyTags);
+
+        Assert.AreEqual(ModAnnotationRules.MaxTagCount, capped.Count);
+        Assert.AreEqual("tag0", capped[0]);
+        Assert.AreEqual("tag31", capped[ModAnnotationRules.MaxTagCount - 1]);
+
+        var longTags = ModAnnotationRules.NormalizeTags(new string('x', 50) + ",short");
+        Assert.AreEqual(ModAnnotationRules.MaxTagLength, longTags[0].Length);
+        Assert.AreEqual("short", longTags[1]);
+    }
+
+    [TestMethod]
+    public void NormalizeTags_TruncationDoesNotSplitSurrogatePair()
+    {
+        string tag = new string('a', 39) + "\U0001F600" + "bbb";
+        var tags = ModAnnotationRules.NormalizeTags(tag);
+
+        Assert.AreEqual(39, tags[0].Length);
+        Assert.IsFalse(char.IsHighSurrogate(tags[0][^1]));
+
+        string exactFit = new string('a', 38) + "\U0001F600";
+        var preserved = ModAnnotationRules.NormalizeTags(exactFit);
+        Assert.AreEqual(40, preserved[0].Length);
+    }
+
+    [TestMethod]
+    public void TryNormalize_WithTags_NormalizesTagsAndStillValidatesAliasAndNotes()
+    {
+        Assert.IsTrue(ModAnnotationRules.TryNormalize("  Helper ", " notes ", "QoL, qol, Multiplayer", out var annotation, out string? error), error);
+        Assert.AreEqual("Helper", annotation.Alias);
+        Assert.AreEqual("notes", annotation.Notes);
+        CollectionAssert.AreEqual(new[] { "QoL", "Multiplayer" }, annotation.Tags);
+        Assert.IsFalse(ModAnnotationRules.IsEmpty(annotation));
+
+        string longAlias = new('x', ModAnnotationRules.MaxAliasLength + 1);
+        Assert.IsFalse(ModAnnotationRules.TryNormalize(longAlias, "", "QoL", out _, out string? aliasError));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(aliasError));
+
+        string longNotes = new('x', ModAnnotationRules.MaxNotesLength + 1);
+        Assert.IsFalse(ModAnnotationRules.TryNormalize("", longNotes, "QoL", out _, out string? notesError));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(notesError));
+    }
+
+    [TestMethod]
+    public void NormalizeDictionary_TagsKeepEntryAliveAndEmptyEntriesArePruned()
+    {
+        var annotations = ModAnnotationRules.NormalizeDictionary(new Dictionary<string, ModAnnotation>
+        {
+            ["TagsOnly.Mod"] = new() { Tags = new List<string> { " QoL ", "qol", "Multiplayer" } },
+            ["BlankTags.Mod"] = new() { Tags = new List<string> { " ", "" } },
+            ["NullTags.Mod"] = new() { Alias = "Helper", Tags = null! },
+            ["Empty.Mod"] = new()
+        });
+
+        Assert.AreEqual(2, annotations.Count);
+        CollectionAssert.AreEqual(new[] { "QoL", "Multiplayer" }, annotations["TagsOnly.Mod"].Tags);
+        Assert.IsNotNull(annotations["NullTags.Mod"].Tags);
+        Assert.AreEqual(0, annotations["NullTags.Mod"].Tags.Count);
+    }
+
+    [TestMethod]
+    public void GetTags_ReturnsEmptyForNullAnnotationOrNullTags()
+    {
+        Assert.AreEqual(0, ModAnnotationRules.GetTags(null).Count);
+        Assert.AreEqual(0, ModAnnotationRules.GetTags(new ModAnnotation { Tags = null! }).Count);
+        Assert.IsFalse(ModAnnotationRules.HasTags(new ModAnnotation()));
+        Assert.IsTrue(ModAnnotationRules.IsEmpty(new ModAnnotation()));
+        Assert.IsTrue(ModAnnotationRules.IsEmpty(null));
+    }
+
+    [TestMethod]
+    public void ProfileSaveStorage_RoundTripsAnnotationTags()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            string savePath = Path.Combine(tempDirectory, "mod_profiles.json5");
+            var saveData = new ProfileSaveData
+            {
+                Profiles = new List<ModProfile> { new() { Name = "Default" } },
+                ModAnnotations = new Dictionary<string, ModAnnotation>
+                {
+                    ["mod-a"] = new() { Alias = "Helper", Tags = new List<string> { "QoL", "Multiplayer" } }
+                }
+            };
+
+            Assert.IsTrue(ProfileSaveStorage.TryWrite(savePath, saveData, out string? error), error);
+            var loaded = ProfileSaveStorage.LoadOrDefault(savePath);
+
+            CollectionAssert.AreEqual(new[] { "QoL", "Multiplayer" }, loaded.ModAnnotations["mod-a"].Tags);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, true);
+        }
+    }
+
+    [TestMethod]
+    public void ProfileSaveStorage_LoadsLegacyAnnotationWithoutTagsAsEmpty()
+    {
+        string tempDirectory = CreateTempDirectory();
+        try
+        {
+            string savePath = Path.Combine(tempDirectory, "mod_profiles.json5");
+            File.WriteAllText(savePath, """
+            {
+              "Profiles": [{ "Name": "Default", "DisabledMods": [] }],
+              "CurrentProfileIndex": 0,
+              "CustomGroups": [],
+              "ModGroups": {},
+              "CollapsedGroups": [],
+              "ModAnnotations": { "Example.Mod": { "Alias": "Helper", "Notes": "" } }
+            }
+            """);
+
+            var loaded = ProfileSaveStorage.LoadOrDefault(savePath);
+
+            Assert.AreEqual("Helper", loaded.ModAnnotations["Example.Mod"].Alias);
+            Assert.IsNotNull(loaded.ModAnnotations["Example.Mod"].Tags);
+            Assert.AreEqual(0, loaded.ModAnnotations["Example.Mod"].Tags.Count);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, true);
+        }
+    }
+
     private static List<string> ApplyMove(IReadOnlyList<string> modIds, int fromIndex, int insertIndex)
     {
         var moved = new List<string>(modIds);

@@ -458,4 +458,177 @@ internal static class ModdingScreenListOps
 
         return changed;
     }
+
+    // Bulk toggle for an explicit id set (multi-select). Tickbox sets run under
+    // TickboxSuppressionDepth so per-row handlers do not re-fire. When persist is
+    // requested a failed save rolls settings/profile/tickboxes back to the snapshot.
+    public static bool ApplyToggleToMods(Control modRowContainer, IEnumerable<string> modIds, bool isToggled, bool persist = true)
+    {
+        var profile = ProfileManager.CurrentProfile;
+        var options = SaveManager.Instance?.SettingsSave?.ModSettings;
+        if (options == null || modRowContainer == null)
+            return false;
+
+        var wanted = new HashSet<string>(
+            (modIds ?? Array.Empty<string>()).Where(id => !string.IsNullOrWhiteSpace(id)),
+            StringComparer.OrdinalIgnoreCase);
+        if (wanted.Count == 0)
+            return false;
+
+        var settingsById = options.ModList
+            .Where(mod => !string.IsNullOrWhiteSpace(mod.Id))
+            .GroupBy(mod => mod.Id!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+
+        var rowsById = new Dictionary<string, NModMenuRow>(StringComparer.OrdinalIgnoreCase);
+        foreach (Node child in modRowContainer.GetChildren())
+        {
+            if (child is not NModMenuRow row || row.Mod?.manifest == null)
+                continue;
+
+            string modId = row.Mod.manifest.id ?? "";
+            if (!string.IsNullOrEmpty(modId) && wanted.Contains(modId) && !rowsById.ContainsKey(modId))
+                rowsById[modId] = row;
+        }
+
+        var snapshot = new List<ToggleSnapshot>();
+        foreach (string modId in wanted)
+        {
+            rowsById.TryGetValue(modId, out var row);
+            NTicketbox? tickbox = row == null ? null : row.GetNodeOrNull<NTicketbox>(ModdingScreenConstants.TickboxPath);
+            bool wasTicked = false;
+            if (tickbox != null)
+            {
+                try { wasTicked = tickbox.IsTicked; }
+                catch (Exception ex) { ProfileManager.ModLogger.Error($"Failed to read tickbox state:\n{ex}"); }
+            }
+
+            snapshot.Add(new ToggleSnapshot(
+                modId,
+                settingsById.TryGetValue(modId, out var settingsMod) && settingsMod.IsEnabled,
+                profile.DisabledMods.Contains(modId),
+                wasTicked));
+        }
+
+        bool changed = snapshot.Any(entry => settingsById.ContainsKey(entry.ModId));
+        if (!changed)
+            return false;
+
+        var screen = ModdingScreenNodeOps.FindOwningScreen(modRowContainer);
+        var session = screen == null ? null : ModdingScreenContext.GetSession(screen);
+        if (session != null)
+            session.TickboxSuppressionDepth++;
+
+        try
+        {
+            foreach (ToggleSnapshot entry in snapshot)
+            {
+                if (settingsById.TryGetValue(entry.ModId, out var settingsMod))
+                {
+                    settingsMod.IsEnabled = isToggled;
+                    if (isToggled)
+                        profile.DisabledMods.Remove(entry.ModId);
+                    else
+                        profile.DisabledMods.Add(entry.ModId);
+                }
+
+                if (!rowsById.TryGetValue(entry.ModId, out var row))
+                    continue;
+
+                var tickbox = row.GetNodeOrNull<NTicketbox>(ModdingScreenConstants.TickboxPath);
+                if (tickbox == null)
+                    continue;
+
+                try { tickbox.IsTicked = isToggled; }
+                catch (Exception ex) { ProfileManager.ModLogger.Error($"Failed to toggle tickbox:\n{ex}"); }
+            }
+        }
+        finally
+        {
+            if (session != null && session.TickboxSuppressionDepth > 0)
+                session.TickboxSuppressionDepth--;
+        }
+
+        if (!persist)
+            return true;
+
+        bool saved;
+        try
+        {
+            SaveManager.Instance?.SaveSettings();
+            saved = ProfileManager.SaveInMemoryState();
+        }
+        catch (Exception ex)
+        {
+            ProfileManager.ModLogger.Error($"Failed to persist bulk toggle:\n{ex}");
+            saved = false;
+        }
+
+        if (saved)
+            return true;
+
+        if (session != null)
+            session.TickboxSuppressionDepth++;
+
+        try
+        {
+            foreach (ToggleSnapshot entry in snapshot)
+            {
+                if (settingsById.TryGetValue(entry.ModId, out var settingsMod))
+                    settingsMod.IsEnabled = entry.WasEnabled;
+
+                if (entry.WasDisabled)
+                    profile.DisabledMods.Add(entry.ModId);
+                else
+                    profile.DisabledMods.Remove(entry.ModId);
+
+                if (!rowsById.TryGetValue(entry.ModId, out var row))
+                    continue;
+
+                var tickbox = row.GetNodeOrNull<NTicketbox>(ModdingScreenConstants.TickboxPath);
+                if (tickbox == null)
+                    continue;
+
+                try { tickbox.IsTicked = entry.WasTicked; }
+                catch (Exception ex) { ProfileManager.ModLogger.Error($"Failed to restore tickbox:\n{ex}"); }
+            }
+        }
+        finally
+        {
+            if (session != null && session.TickboxSuppressionDepth > 0)
+                session.TickboxSuppressionDepth--;
+        }
+
+        try { SaveManager.Instance?.SaveSettings(); }
+        catch (Exception ex) { ProfileManager.ModLogger.Error($"Failed to restore mod settings after bulk toggle rollback:\n{ex}"); }
+
+        return false;
+    }
+
+    public static bool TryAssignGroupToMods(IEnumerable<string> modIds, string groupName)
+    {
+        var ids = (modIds ?? Array.Empty<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (ids.Count == 0)
+            return false;
+
+        var previousGroups = new Dictionary<string, string>(ProfileManager.ModGroups, StringComparer.Ordinal);
+        foreach (string modId in ids)
+        {
+            if (ModdingGroupStateOps.TryAssignGroup(modId, groupName))
+                continue;
+
+            ProfileManager.ModGroups.Clear();
+            foreach ((string key, string value) in previousGroups)
+                ProfileManager.ModGroups[key] = value;
+            ProfileManager.SaveInMemoryState();
+            return false;
+        }
+
+        return true;
+    }
+
+    private sealed record ToggleSnapshot(string ModId, bool WasEnabled, bool WasDisabled, bool WasTicked);
 }

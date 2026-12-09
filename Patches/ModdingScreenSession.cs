@@ -24,6 +24,98 @@ internal sealed class ModdingScreenSession
     public HashSet<string> PinnedVisibleModIds { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string? PinKey { get; set; }
     public string SelectedModId { get; set; } = string.Empty;
+    public HashSet<string> SelectedModIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public string SelectionAnchorModId { get; set; } = string.Empty;
+
+    // Multi-select is invisible below 2 (single selection = plain row selection).
+    public bool HasMultipleSelection => SelectedModIds.Count >= 2;
+
+    public bool IsSelected(string? modId)
+    {
+        return !string.IsNullOrWhiteSpace(modId) && SelectedModIds.Contains(modId);
+    }
+
+    public void SelectSingle(string? modId)
+    {
+        SelectedModIds.Clear();
+        SelectionAnchorModId = string.Empty;
+        if (string.IsNullOrWhiteSpace(modId))
+            return;
+
+        SelectedModIds.Add(modId);
+        SelectionAnchorModId = modId;
+    }
+
+    public void ToggleSelected(string? modId)
+    {
+        if (string.IsNullOrWhiteSpace(modId))
+            return;
+
+        if (!SelectedModIds.Remove(modId))
+            SelectedModIds.Add(modId);
+        SelectionAnchorModId = modId;
+    }
+
+    // Replace selection with the inclusive range anchor..target in visible order.
+    public void SelectRange(string? targetModId, IReadOnlyList<string> visibleModIds)
+    {
+        if (string.IsNullOrWhiteSpace(targetModId) || visibleModIds == null)
+            return;
+
+        int anchorIndex = IndexOfModId(visibleModIds, SelectionAnchorModId);
+        int targetIndex = IndexOfModId(visibleModIds, targetModId);
+        if (anchorIndex < 0 || targetIndex < 0)
+        {
+            SelectSingle(targetModId);
+            return;
+        }
+
+        SelectedModIds.Clear();
+        int start = Math.Min(anchorIndex, targetIndex);
+        int end = Math.Max(anchorIndex, targetIndex);
+        for (int i = start; i <= end; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(visibleModIds[i]))
+                SelectedModIds.Add(visibleModIds[i]);
+        }
+    }
+
+    public void SelectAllVisible(IEnumerable<string>? visibleModIds)
+    {
+        SelectedModIds.Clear();
+        if (visibleModIds == null)
+            return;
+
+        string? firstModId = null;
+        foreach (string modId in visibleModIds)
+        {
+            if (!string.IsNullOrWhiteSpace(modId) && SelectedModIds.Add(modId))
+                firstModId ??= modId;
+        }
+
+        if (string.IsNullOrWhiteSpace(SelectionAnchorModId) || !SelectedModIds.Contains(SelectionAnchorModId))
+            SelectionAnchorModId = firstModId ?? string.Empty;
+    }
+
+    public void ClearSelection()
+    {
+        SelectedModIds.Clear();
+        SelectionAnchorModId = string.Empty;
+    }
+
+    private static int IndexOfModId(IReadOnlyList<string> modIds, string? modId)
+    {
+        if (string.IsNullOrWhiteSpace(modId))
+            return -1;
+
+        for (int i = 0; i < modIds.Count; i++)
+        {
+            if (string.Equals(modIds[i], modId, StringComparison.OrdinalIgnoreCase))
+                return i;
+        }
+
+        return -1;
+    }
     public TopBarControls? TopBarControls { get; set; }
     public int TickboxSuppressionDepth { get; set; }
     public Action? WorkshopTagsChanged { get; set; }
@@ -48,6 +140,7 @@ internal sealed class ModdingScreenSession
         PinnedVisibleModIds.Clear();
         PinKey = null;
         SelectedModId = string.Empty;
+        ClearSelection();
         TopBarControls = null;
         TickboxSuppressionDepth = 0;
         WorkshopTagsChanged = null;

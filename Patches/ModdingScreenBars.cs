@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using BetterModMenu.Data;
 using Godot;
+using MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen;
 
 namespace BetterModMenu.Patches;
 
@@ -69,7 +70,11 @@ internal sealed class GroupBarControls(
     Label groupLabel,
     LineEdit newGroupInput,
     Button newGroupButton,
-    Control flexibleSpacer)
+    Control flexibleSpacer,
+    Button? selectedChipButton = null,
+    Button? enableSelectedButton = null,
+    Button? disableSelectedButton = null,
+    OptionButton? bulkGroupDropdown = null)
 {
     public VBoxContainer Bar { get; } = bar;
     public HBoxContainer SearchBar { get; } = searchBar;
@@ -92,6 +97,33 @@ internal sealed class GroupBarControls(
     public LineEdit NewGroupInput { get; } = newGroupInput;
     public Button NewGroupButton { get; } = newGroupButton;
     public Control FlexibleSpacer { get; } = flexibleSpacer;
+    public Button? SelectedChipButton { get; } = selectedChipButton;
+    public Button? EnableSelectedButton { get; } = enableSelectedButton;
+    public Button? DisableSelectedButton { get; } = disableSelectedButton;
+    public OptionButton? BulkGroupDropdown { get; } = bulkGroupDropdown;
+
+    // Selection cluster is invisible below 2 selected mods.
+    public void SetSelectionCount(int count)
+    {
+        bool visible = count >= 2;
+        if (SelectedChipButton != null)
+        {
+            SelectedChipButton.Visible = visible;
+            SelectedChipButton.Text = ModdingScreenText.Format("BMM.SELECTION.CHIP", "Selected ({0})", count);
+        }
+
+        if (EnableSelectedButton != null)
+            EnableSelectedButton.Visible = visible;
+        if (DisableSelectedButton != null)
+            DisableSelectedButton.Visible = visible;
+
+        if (BulkGroupDropdown != null)
+        {
+            BulkGroupDropdown.Visible = visible;
+            if (visible)
+                ModdingGroupStateOps.SyncGroupDropdown(BulkGroupDropdown, ModdingScreenConstants.UnassignedGroup);
+        }
+    }
 
     public void SetShowFilter(ModShowFilter showFilter)
     {
@@ -345,6 +377,91 @@ internal static class ModdingScreenBars
         ModdingScreenVanillaStyle.ApplyLabel(searchResultLabel, muted: true);
         searchBar.AddChild(searchResultLabel);
 
+        var selectedChip = new Button
+        {
+            Text = ModdingScreenText.Format("BMM.SELECTION.CHIP", "Selected ({0})", 0),
+            TooltipText = ModdingScreenText.Get("BMM.SELECTION.CHIP_TOOLTIP", "Clear the multi-selection (Ctrl-click to select more mods)."),
+            Visible = false
+        };
+        ModdingScreenVanillaStyle.ApplyButton(selectedChip);
+        selectedChip.Pressed += () =>
+        {
+            var screen = ModdingScreenNodeOps.FindOwningScreen(selectedChip);
+            if (screen == null)
+                return;
+
+            ModdingScreenContext.GetSession(screen).ClearSelection();
+            NModMenuRowPatch.RefreshSelection(screen);
+        };
+        searchBar.AddChild(selectedChip);
+
+        var enableSelectedButton = new Button
+        {
+            Text = ModdingScreenText.Get("BMM.SELECTION.ENABLE", "Enable"),
+            TooltipText = ModdingScreenText.Get("BMM.SELECTION.ENABLE_TOOLTIP", "Enable all selected mods."),
+            Visible = false
+        };
+        ModdingScreenVanillaStyle.ApplyButton(enableSelectedButton);
+        enableSelectedButton.Pressed += () => ApplyBulkToggle(enableSelectedButton, true);
+        searchBar.AddChild(enableSelectedButton);
+
+        var disableSelectedButton = new Button
+        {
+            Text = ModdingScreenText.Get("BMM.SELECTION.DISABLE", "Disable"),
+            TooltipText = ModdingScreenText.Get("BMM.SELECTION.DISABLE_TOOLTIP", "Disable all selected mods."),
+            Visible = false
+        };
+        ModdingScreenVanillaStyle.ApplyButton(disableSelectedButton);
+        disableSelectedButton.Pressed += () => ApplyBulkToggle(disableSelectedButton, false);
+        searchBar.AddChild(disableSelectedButton);
+
+        var bulkGroupDropdown = new OptionButton
+        {
+            TooltipText = ModdingScreenText.Get("BMM.SELECTION.GROUP_TOOLTIP", "Assign all selected mods to this group."),
+            Visible = false,
+            FitToLongestItem = false,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        ModdingScreenVanillaStyle.ApplyOptionButton(bulkGroupDropdown);
+        ModdingGroupStateOps.SyncGroupDropdown(bulkGroupDropdown, ModdingScreenConstants.UnassignedGroup);
+        bulkGroupDropdown.ItemSelected += index =>
+        {
+            var screen = ModdingScreenNodeOps.FindOwningScreen(bulkGroupDropdown);
+            if (screen == null)
+                return;
+
+            var session = ModdingScreenContext.GetSession(screen);
+            if (!session.HasMultipleSelection)
+                return;
+
+            string group = ModdingGroupStateOps.GetDropdownGroupValue(bulkGroupDropdown, (int)index);
+            if (ModdingScreenListOps.TryAssignGroupToMods(session.SelectedModIds.ToArray(), group))
+                NModdingScreenPatch.RefreshGroupsUI();
+            else
+                ModdingGroupStateOps.SyncGroupDropdown(bulkGroupDropdown, ModdingScreenConstants.UnassignedGroup);
+        };
+        searchBar.AddChild(bulkGroupDropdown);
+
+        void ApplyBulkToggle(Button button, bool isToggled)
+        {
+            var screen = ModdingScreenNodeOps.FindOwningScreen(button);
+            if (screen == null)
+                return;
+
+            var session = ModdingScreenContext.GetSession(screen);
+            if (!session.HasMultipleSelection)
+                return;
+
+            var container = ModdingScreenNodeOps.GetModRowContainer(screen);
+            if (container == null)
+                return;
+
+            using var suppression = new ModdingScreenSuppressionScope(screen);
+            if (ModdingScreenListOps.ApplyToggleToMods(container, session.SelectedModIds.ToArray(), isToggled, persist: true))
+                screen.OnModEnabledOrDisabled();
+        }
+
         primaryRow.AddChild(flexibleSpacer);
 
         var groupLabel = new Label
@@ -377,7 +494,7 @@ internal static class ModdingScreenBars
         };
         primaryRow.AddChild(newGroupBtn);
 
-        return new GroupBarControls(groupBar, searchBar, primaryRow, secondaryRow, portableToggle, backupButton, loadBackupButton, exportButton, logsButton, styleButton, tutorialButton, cloudButton, searchInput, allFilterButton, enabledFilterButton, disabledFilterButton, searchResultLabel, groupLabel, newGroupInput, newGroupBtn, flexibleSpacer);
+        return new GroupBarControls(groupBar, searchBar, primaryRow, secondaryRow, portableToggle, backupButton, loadBackupButton, exportButton, logsButton, styleButton, tutorialButton, cloudButton, searchInput, allFilterButton, enabledFilterButton, disabledFilterButton, searchResultLabel, groupLabel, newGroupInput, newGroupBtn, flexibleSpacer, selectedChip, enableSelectedButton, disableSelectedButton, bulkGroupDropdown);
     }
 
     private static Button CreateShowFilterChip(string text, string tooltip, ModShowFilter filter, Action<ModShowFilter> onShowFilterChanged)

@@ -1,6 +1,7 @@
 using HarmonyLib;
 using Godot;
 using BetterModMenu.Data;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen;
 
 namespace BetterModMenu.Patches;
@@ -8,12 +9,50 @@ namespace BetterModMenu.Patches;
 [HarmonyPatch(typeof(NModMenuRow))]
 public static class NModMenuRowPatch
 {
+    private static readonly Color SelectedModTint = new(1.15f, 1.05f, 0.8f, 1f);
+
     [HarmonyPatch("OnTickboxToggled")]
     [HarmonyPrefix]
     public static bool Prefix_OnTickboxToggled(NModMenuRow __instance)
     {
         var screen = ModdingScreenNodeOps.FindOwningScreen(__instance);
-        return screen == null || !NModdingScreenPatch.IsTickboxHandlerSuppressed(screen);
+        if (screen == null)
+            return true;
+
+        if (NModdingScreenPatch.IsTickboxHandlerSuppressed(screen))
+            return false;
+
+        // Multi-select sync: vanilla still handles this row; mirror its new state to the rest.
+        string modId = __instance.Mod?.manifest?.id ?? string.Empty;
+        var session = ModdingScreenContext.GetSession(screen);
+        if (session.HasMultipleSelection && session.IsSelected(modId) && TryGetRowTicked(__instance) is { } isToggled)
+        {
+            var others = session.SelectedModIds
+                .Where(id => !string.Equals(id, modId, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            var container = ModdingScreenNodeOps.GetModRowContainer(screen);
+            if (container != null && others.Length > 0)
+                ModdingScreenListOps.ApplyToggleToMods(container, others, isToggled, persist: false);
+        }
+
+        return true;
+    }
+
+    private static bool? TryGetRowTicked(NModMenuRow row)
+    {
+        var tickbox = row.GetNodeOrNull<NTickbox>(ModdingScreenConstants.TickboxPath);
+        if (tickbox == null)
+            return null;
+
+        try
+        {
+            return tickbox.IsTicked;
+        }
+        catch (Exception ex)
+        {
+            ProfileManager.ModLogger.Error($"Failed to read tickbox state:\n{ex}");
+            return null;
+        }
     }
 
     [HarmonyPatch(nameof(NModMenuRow._Ready))]
@@ -36,6 +75,8 @@ public static class NModMenuRowPatch
 
         var container = new HBoxContainer { Name = "RowCustomControls" };
         __instance.AddChild(container);
+        __instance.GuiInput += inputEvent => OnRowGuiInput(__instance, inputEvent);
+        ApplySelectionTint(__instance);
 
         if (ProfileManager.ModGameplayImpactCache.TryGetValue(modId, out bool affectsGameplay) && affectsGameplay)
             AddGameplayImpactIndicator(container);
@@ -423,5 +464,137 @@ public static class NModMenuRowPatch
             if (NModdingScreenPatch.IsCurrentScreen(screen))
                 NModdingScreenPatch.RefreshGroupsUI();
         }).CallDeferred();
+    }
+
+    // Selection input lives here (ModOrderKeyboardNode is not owned): mouse via the
+    // row GuiInput signal, keys only while this row has focus. Integrator may later
+    // move Esc/Ctrl+A/Ctrl+D into ModOrderKeyboardNode for unfocused rows.
+    private static void OnRowGuiInput(NModMenuRow row, InputEvent inputEvent)
+    {
+        var screen = ModdingScreenNodeOps.FindOwningScreen(row);
+        if (screen == null || !ModdingScreenContext.IsCurrentScreen(screen))
+            return;
+
+        if (screen.GetChildren().OfType<Window>().Any(window => window.Visible))
+            return;
+
+        string modId = row.Mod?.manifest?.id ?? string.Empty;
+        if (string.IsNullOrEmpty(modId))
+            return;
+
+        var session = ModdingScreenContext.GetSession(screen);
+
+        if (inputEvent is InputEventMouseButton mouse &&
+            mouse.Pressed && mouse.ButtonIndex == MouseButton.Left)
+        {
+            if (mouse.ShiftPressed)
+                session.SelectRange(modId, GetVisibleRowModIds(screen));
+            else if (mouse.CtrlPressed)
+                session.ToggleSelected(modId);
+            else
+                session.SelectSingle(modId);
+
+            RefreshSelection(screen);
+            if (mouse.ShiftPressed || mouse.CtrlPressed)
+                screen.GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (inputEvent is not InputEventKey { Pressed: true, Echo: false } key)
+            return;
+
+        var focus = screen.GetViewport().GuiGetFocusOwner();
+        if (focus == null || focus is LineEdit or TextEdit)
+            return;
+
+        if (focus != row && !IsDescendantOf(focus, row))
+            return;
+
+        bool handled = false;
+        if (key.Keycode == Key.Escape && !key.CtrlPressed && !key.AltPressed)
+        {
+            session.ClearSelection();
+            handled = true;
+        }
+        else if (key.Keycode == Key.A && key.CtrlPressed && !key.AltPressed)
+        {
+            session.SelectAllVisible(GetVisibleRowModIds(screen));
+            handled = true;
+        }
+        else if (key.Keycode == Key.D && key.CtrlPressed && !key.AltPressed)
+        {
+            session.ClearSelection();
+            handled = true;
+        }
+
+        if (!handled)
+            return;
+
+        RefreshSelection(screen);
+        screen.GetViewport().SetInputAsHandled();
+    }
+
+    private static bool IsDescendantOf(Node? node, Node ancestor)
+    {
+        while (node != null)
+        {
+            if (node == ancestor)
+                return true;
+
+            node = node.GetParent();
+        }
+
+        return false;
+    }
+
+    // Visible order = row-container child order (group/search layout already reordered it).
+    private static List<string> GetVisibleRowModIds(NModdingScreen screen)
+    {
+        var modIds = new List<string>();
+        var container = ModdingScreenNodeOps.GetModRowContainer(screen);
+        if (container == null)
+            return modIds;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in container.GetChildren().OfType<NModMenuRow>())
+        {
+            if (!row.IsVisibleInTree())
+                continue;
+
+            string modId = row.Mod?.manifest?.id ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(modId) && seen.Add(modId))
+                modIds.Add(modId);
+        }
+
+        return modIds;
+    }
+
+    internal static void RefreshSelection(NModdingScreen screen)
+    {
+        var session = ModdingScreenContext.GetSession(screen);
+        bool multi = session.HasMultipleSelection;
+
+        var container = ModdingScreenNodeOps.GetModRowContainer(screen);
+        if (container != null)
+        {
+            foreach (var row in container.GetChildren().OfType<NModMenuRow>())
+            {
+                string modId = row.Mod?.manifest?.id ?? string.Empty;
+                row.Modulate = multi && session.IsSelected(modId) ? SelectedModTint : new Color(1f, 1f, 1f, 1f);
+            }
+        }
+
+        session.GroupBarControls?.SetSelectionCount(session.SelectedModIds.Count);
+    }
+
+    private static void ApplySelectionTint(NModMenuRow row)
+    {
+        var screen = ModdingScreenNodeOps.FindOwningScreen(row);
+        if (screen == null)
+            return;
+
+        var session = ModdingScreenContext.GetSession(screen);
+        string modId = row.Mod?.manifest?.id ?? string.Empty;
+        row.Modulate = session.HasMultipleSelection && session.IsSelected(modId) ? SelectedModTint : new Color(1f, 1f, 1f, 1f);
     }
 }
