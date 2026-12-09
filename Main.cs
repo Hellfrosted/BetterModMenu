@@ -112,7 +112,18 @@ internal static class LaunchRecordPatch
     [HarmonyPriority(Priority.First)]
     public static void Prefix()
     {
-        try { Data.ProfileManager.LaunchRecordMenuReached(); }
+        try
+        {
+            Data.ProfileManager.LaunchRecordMenuReached();
+            if (Data.ProfileManager.LaunchNotice != null)
+            {
+                Callable.From(() =>
+                {
+                    try { ModdingScreenDialogs.ShowLaunchNotice(); }
+                    catch (Exception ex) { Main.Logger.Error($"Could not show the launch notice:\n{ex}"); }
+                }).CallDeferred();
+            }
+        }
         catch (Exception ex) { Main.Logger.Error($"Could not settle the launch record:\n{ex}"); }
     }
 }

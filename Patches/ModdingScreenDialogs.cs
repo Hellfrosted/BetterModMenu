@@ -51,6 +51,64 @@ internal static class ModdingScreenDialogs
         popup.PopupCentered(new Vector2I(900, 360));
     }
 
+    // Shown once at the main menu when the previous launch never reached it: Restore writes
+    // the last working setup back and relaunches, Keep leaves the current setup untouched.
+    public static void ShowLaunchNotice()
+    {
+        var notice = ProfileManager.TakeLaunchNotice();
+        if (notice == null)
+            return;
+
+        var (working, changes) = notice.Value;
+        var lines = new List<string>();
+        foreach (var change in changes)
+        {
+            if (lines.Count >= 5)
+                break;
+            lines.Add(change.Kind == LaunchChangeKind.Order
+                ? T(BmmText.LaunchChangeOrder, "Load order changed")
+                : F(BmmText.LaunchChangeFormat, "{0} ({1})", change.Id, LaunchChangeKindWord(change.Kind)));
+        }
+
+        if (changes.Count > lines.Count)
+            lines.Add(F(BmmText.LaunchNoticeMoreFormat, "+{0} more changes", changes.Count - lines.Count));
+
+        string message = F(
+            BmmText.LaunchNoticeBodyFormat,
+            "Better Mod Menu could not finish loading on the last launch. Changes since the last working setup ({0}):\n{1}\n\nRestore the last working setup and relaunch? Your other mods stay as they are.",
+            working.At.ToString("yyyy-MM-dd HH:mm"),
+            string.Join("\n", lines));
+
+        TutorialDialogLayout layout = ModdingScreenDialogRules.GetPreferredTutorialDialogLayout();
+        var popup = new ConfirmationDialog
+        {
+            Title = T(BmmText.LaunchNoticeTitle, "Last launch did not finish"),
+            DialogText = string.Empty
+        };
+        ModdingScreenVanillaStyle.ApplyDialogWindow(popup);
+
+        var label = CreateReadableBodyLabel(message, layout.BodyFontSize);
+        label.CustomMinimumSize = new Vector2(Mathf.Min(760, layout.ContentWidth), 0);
+        popup.AddChild(CreateStyledDialogShell(label, Mathf.Min(800, layout.ContentWidth + 50)));
+        ApplyReadableDialogButtons(popup, layout.ButtonFontSize);
+        popup.GetOkButton().Text = T(BmmText.LaunchNoticeRestore, "Restore last working setup");
+        popup.GetCancelButton().Text = T(BmmText.LaunchNoticeKeep, "Keep current setup");
+        popup.Confirmed += () => ProfileManager.RestoreWorkingLaunchAndRelaunch();
+
+        var root = ((SceneTree)Engine.GetMainLoop()).Root;
+        root.AddChild(popup);
+        popup.PopupCentered(new Vector2I(900, 380));
+    }
+
+    private static string LaunchChangeKindWord(LaunchChangeKind kind) => kind switch
+    {
+        LaunchChangeKind.New => T(BmmText.LaunchChangeNew, "new"),
+        LaunchChangeKind.Enabled => T(BmmText.LaunchChangeEnabled, "turned on"),
+        LaunchChangeKind.Disabled => T(BmmText.LaunchChangeDisabled, "turned off"),
+        LaunchChangeKind.Updated => T(BmmText.LaunchChangeUpdated, "updated"),
+        _ => T(BmmText.LaunchChangeOrder, "Load order changed")
+    };
+
     public static void ShowBackupSelectionDialog(NModdingScreen screen, IReadOnlyList<ProfileBackupEntry> backups, Action<string> onConfirmed)
     {
         var visibleBackups = backups.ToList();
@@ -510,14 +568,14 @@ internal static class ModdingScreenDialogs
         body.AddChild(notesInput);
 
         // Plain comma-separated tags field; pill editor/suggestions deferred.
-        var tagsLabel = CreateReadableBodyLabel(T("DIALOG.ANNOTATION.TAGS", "Tags"), 18);
+        var tagsLabel = CreateReadableBodyLabel(T(BmmText.DialogAnnotationTags, "Tags"), 18);
         tagsLabel.SizeFlagsVertical = Control.SizeFlags.Fill;
         body.AddChild(tagsLabel);
         var tagsInput = new LineEdit
         {
             Text = ModAnnotationRules.FormatTags(annotation.Tags),
-            PlaceholderText = T("DIALOG.ANNOTATION.TAGS_PLACEHOLDER", "Comma-separated tags, e.g. multiplayer, keep-on..."),
-            TooltipText = T("DIALOG.ANNOTATION.TAGS_TOOLTIP", "Personal tags for this mod. Separate with commas; duplicates are removed."),
+            PlaceholderText = T(BmmText.DialogAnnotationTagsPlaceholder, "Comma-separated tags, e.g. multiplayer, keep-on..."),
+            TooltipText = T(BmmText.DialogAnnotationTagsTooltip, "Personal tags for this mod. Separate with commas; duplicates are removed."),
             MaxLength = ModAnnotationRules.MaxTagsTextLength,
             CustomMinimumSize = new Vector2(620, 0)
         };
@@ -544,7 +602,7 @@ internal static class ModdingScreenDialogs
     {
         var popup = new ConfirmationDialog
         {
-            Title = T("IMPORT.TITLE", "Import Mod List"),
+            Title = T(BmmText.ImportTitle, "Import Mod List"),
             DialogText = string.Empty,
             DialogHideOnOk = false
         };
@@ -560,7 +618,7 @@ internal static class ModdingScreenDialogs
         body.AddThemeConstantOverride("separation", 8);
 
         var helpLabel = CreateReadableBodyLabel(
-            T("IMPORT.BODY", "Paste a mod list (CSV). A new profile is created after the active one and switched to: mods the list turns on or off change, mods it does not name keep their current state, and missing mods are kept by name. Blank group, alias, notes or tag values never clear existing ones unless you tick Replace below."),
+            T(BmmText.ImportBody, "Paste a mod list (CSV). A new profile is created after the active one and switched to: mods the list turns on or off change, mods it does not name keep their current state, and missing mods are kept by name. Blank group, alias, notes or tag values never clear existing ones unless you tick Replace below."),
             18);
         helpLabel.CustomMinimumSize = new Vector2(660, 0);
         body.AddChild(helpLabel);
@@ -568,7 +626,7 @@ internal static class ModdingScreenDialogs
         var nameInput = new LineEdit
         {
             Text = ModListExportBuilder.BuildImportProfileName(null, existingNames),
-            PlaceholderText = T("IMPORT.NAME_PLACEHOLDER", "Imported profile"),
+            PlaceholderText = T(BmmText.ImportNamePlaceholder, "Imported profile"),
             MaxLength = ModListExportBuilder.MaxGroupLength,
             CustomMinimumSize = new Vector2(660, 0)
         };
@@ -577,7 +635,7 @@ internal static class ModdingScreenDialogs
 
         var csvInput = new TextEdit
         {
-            PlaceholderText = T("IMPORT.CSV_PLACEHOLDER", "Mod Id,Name,Version,Enabled,Group,Workshop Link,Alias,Notes"),
+            PlaceholderText = T(BmmText.ImportCsvPlaceholder, "Mod Id,Name,Version,Enabled,Group,Workshop Link,Alias,Notes"),
             CustomMinimumSize = new Vector2(660, 170),
             SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
@@ -592,10 +650,10 @@ internal static class ModdingScreenDialogs
 
         var replaceRow = new HBoxContainer();
         replaceRow.AddThemeConstantOverride("separation", 8);
-        var groupToggle = CreateImportReplaceToggle(T("IMPORT.REPLACE_GROUP", "Replace groups"));
-        var aliasToggle = CreateImportReplaceToggle(T("IMPORT.REPLACE_ALIAS", "Replace aliases"));
-        var notesToggle = CreateImportReplaceToggle(T("IMPORT.REPLACE_NOTES", "Replace notes"));
-        var tagsToggle = CreateImportReplaceToggle(T("IMPORT.REPLACE_TAGS", "Replace tags"));
+        var groupToggle = CreateImportReplaceToggle(T(BmmText.ImportReplaceGroup, "Replace groups"));
+        var aliasToggle = CreateImportReplaceToggle(T(BmmText.ImportReplaceAlias, "Replace aliases"));
+        var notesToggle = CreateImportReplaceToggle(T(BmmText.ImportReplaceNotes, "Replace notes"));
+        var tagsToggle = CreateImportReplaceToggle(T(BmmText.ImportReplaceTags, "Replace tags"));
         replaceRow.AddChild(groupToggle);
         replaceRow.AddChild(aliasToggle);
         replaceRow.AddChild(notesToggle);
@@ -635,7 +693,7 @@ internal static class ModdingScreenDialogs
             if (text.Length > ModListExportBuilder.MaxImportTextLength)
             {
                 currentPlan = null;
-                SetStatus(F("IMPORT.TOO_LONG", "The pasted text is over {0} characters. Paste a smaller list.", ModListExportBuilder.MaxImportTextLength));
+                SetStatus(F(BmmText.ImportTooLong, "The pasted text is over {0} characters. Paste a smaller list.", ModListExportBuilder.MaxImportTextLength));
                 preview.Text = string.Empty;
                 popup.GetOkButton().Disabled = true;
                 return;
@@ -645,7 +703,7 @@ internal static class ModdingScreenDialogs
             {
                 currentPlan = null;
                 SetStatus(null);
-                preview.Text = T("IMPORT.PREVIEW_EMPTY", "Paste a mod list above to preview it.");
+                preview.Text = T(BmmText.ImportPreviewEmpty, "Paste a mod list above to preview it.");
                 popup.GetOkButton().Disabled = true;
                 return;
             }
@@ -671,7 +729,7 @@ internal static class ModdingScreenDialogs
                 result.Entries, installed, assignedGroups, customGroups, annotations,
                 ModdingScreenConstants.UnassignedGroup, replace);
             SetStatus(result.Warnings.Count > 0
-                ? result.Warnings[0] + (result.Warnings.Count > 1 ? F("IMPORT.WARNINGS_MORE", " ({0} import notes)", result.Warnings.Count) : string.Empty)
+                ? result.Warnings[0] + (result.Warnings.Count > 1 ? F(BmmText.ImportWarningsMore, " ({0} import notes)", result.Warnings.Count) : string.Empty)
                 : null);
             string previewName = ModListExportBuilder.BuildImportProfileName(nameInput.Text, existingNames);
             preview.Text = ModListExportBuilder.BuildImportPreviewText(currentPlan, previewName);
@@ -702,7 +760,7 @@ internal static class ModdingScreenDialogs
             else
             {
                 SetStatus(string.IsNullOrWhiteSpace(error)
-                    ? T("IMPORT.APPLY_FAILED", "The import could not be saved. Your profiles were not changed.")
+                    ? T(BmmText.ImportApplyFailed, "The import could not be saved. Your profiles were not changed.")
                     : error);
             }
         };
@@ -718,7 +776,7 @@ internal static class ModdingScreenDialogs
         {
             Text = text,
             ButtonPressed = false,
-            TooltipText = T("IMPORT.REPLACE_TOOLTIP", "Unticked, the list only fills in values a mod has none of. Blank values never clear.")
+            TooltipText = T(BmmText.ImportReplaceTooltip, "Unticked, the list only fills in values a mod has none of. Blank values never clear.")
         };
         ModdingScreenVanillaStyle.ApplyButton(toggle);
         toggle.AddThemeFontSizeOverride("font_size", 18);

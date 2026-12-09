@@ -40,6 +40,7 @@ internal sealed class ModSearchResult
     public string MatchReason { get; init; } = string.Empty;
     public string MatchReasonKey { get; init; } = string.Empty;
     public IReadOnlyList<string> MatchFields { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<string> MatchFieldKeys { get; init; } = Array.Empty<string>();
 }
 
 // Search grammar (compact form of the SpireModManager rules):
@@ -108,7 +109,8 @@ internal static class ModSearchRules
                 Score = score,
                 MatchReason = reason.Fallback,
                 MatchReasonKey = reason.Key,
-                MatchFields = fields
+                MatchFields = fields,
+                MatchFieldKeys = fields.Select(field => BuildReason(field).Key).ToArray()
             });
         }
 
@@ -153,8 +155,11 @@ internal static class ModSearchRules
         if (result.MatchFields.Count == 0)
             return result.MatchReason;
 
-        return string.Join(", ", result.MatchFields.Select(field => BuildReason(field).Fallback));
+        return string.Join(", ", FormatMatchFieldFallbacks(result));
     }
+
+    public static string[] FormatMatchFieldFallbacks(ModSearchResult result) =>
+        result.MatchFields.Select(field => BuildReason(field).Fallback).ToArray();
 
     // ---- evaluation ----
 
@@ -511,13 +516,13 @@ internal static class ModSearchRules
             "description" => new SearchReason(BmmText.SearchMatchDescription, "Matched description"),
             "notes" => new SearchReason(BmmText.SearchMatchNotes, "Matched notes"),
             "dependency" => new SearchReason(BmmText.SearchMatchDependency, "Matched dependency"),
-            "tag" => new SearchReason(string.Empty, "Matched tag"),
-            "workshop" => new SearchReason(string.Empty, "Matched workshop mod"),
-            "local" => new SearchReason(string.Empty, "Matched local mod"),
-            "installed" => new SearchReason(string.Empty, "Matched installed mod"),
-            "uncategorized" => new SearchReason(string.Empty, "Matched uncategorized"),
-            "gameplay" => new SearchReason(string.Empty, "Matched gameplay mod"),
-            "library" => new SearchReason(string.Empty, "Matched library"),
+            "tag" => new SearchReason(BmmText.SearchMatchTag, "Matched tag"),
+            "workshop" => new SearchReason(BmmText.SearchMatchWorkshop, "Matched workshop mod"),
+            "local" => new SearchReason(BmmText.SearchMatchLocal, "Matched local mod"),
+            "installed" => new SearchReason(BmmText.SearchMatchInstalled, "Matched installed mod"),
+            "uncategorized" => new SearchReason(BmmText.SearchMatchUncategorized, "Matched uncategorized"),
+            "gameplay" => new SearchReason(BmmText.SearchMatchGameplay, "Matched gameplay mod"),
+            "library" => new SearchReason(BmmText.SearchMatchLibrary, "Matched library"),
             _ => new SearchReason(string.Empty, fieldName.Length == 0 ? string.Empty : "Matched " + fieldName)
         };
     }

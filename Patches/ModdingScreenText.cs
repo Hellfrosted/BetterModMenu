@@ -50,6 +50,7 @@ internal static class ModdingScreenText
             ProfileSaveStorage.ErrorNoWritableConfigPath => Get(BmmText.ErrorNoWritableConfigPath, error),
             ModListExportBuilder.ErrorNoExportDirectory => Get(BmmText.ErrorNoExportDirectory, error),
             ProfileManager.ErrorRestoredProfileSaveCouldNotBeWritten => Get(BmmText.ErrorRestoredProfileSaveWriteFailed, error),
+            ProfileManager.ErrorSaveReadOnlyAfterCorruptRecovery => Get(BmmText.ErrorSaveReadOnlyRecovery, error),
             _ => error
         };
     }

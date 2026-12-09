@@ -43,7 +43,7 @@ public static class NModdingScreenPatch
                 __instance.AddChild(new Label
                 {
                     Name = "BetterModMenuNeedsUpdate",
-                    Text = T("BETTER_MOD_MENU.NEEDS_UPDATE", "Better Mod Menu needs an update for this game version. The vanilla mod list is shown."),
+                    Text = T(BmmText.NeedsUpdateNotice, "Better Mod Menu needs an update for this game version. The vanilla mod list is shown."),
                     MouseFilter = Control.MouseFilterEnum.Ignore,
                     Position = new Vector2(255, 24),
                     Size = new Vector2(1472, 48),
@@ -408,8 +408,8 @@ public static class NModdingScreenPatch
         var button = new Button
         {
             Name = "BetterModMenuRelaunchButton",
-            Text = T("LAUNCH.RELAUNCH_BUTTON", "Relaunch"),
-            TooltipText = T("LAUNCH.RELAUNCH_TOOLTIP", "Relaunch Game: restart so enabled, disabled, and reordered mods take effect.")
+            Text = T(BmmText.LaunchRelaunchButton, "Relaunch"),
+            TooltipText = T(BmmText.LaunchRelaunchTooltip, "Relaunch Game: restart so enabled, disabled, and reordered mods take effect.")
         };
         ModdingScreenVanillaStyle.ApplyButton(button);
         button.Pressed += () => OnRelaunchPressed(screen);
@@ -441,8 +441,8 @@ public static class NModdingScreenPatch
             // Cancel undoes nothing: no fixes are made before confirming (slim version).
             ModdingScreenDialogs.ShowConfirmDialog(
                 screen,
-                T("LAUNCH.RELAUNCH_TITLE", "Relaunch Game"),
-                F("LAUNCH.RELAUNCH_CONFIRM_FORMAT", "{0} mod change(s) since this launch will take effect on restart. Relaunch now?", pendingChanges),
+                T(BmmText.LaunchRelaunchTitle, "Relaunch Game"),
+                F(BmmText.LaunchRelaunchConfirmFormat, "{0} mod change(s) since this launch will take effect on restart. Relaunch now?", pendingChanges),
                 () => GameRelauncher.Relaunch());
             return;
         }

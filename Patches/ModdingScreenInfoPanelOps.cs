@@ -264,7 +264,7 @@ internal static class ModdingScreenInfoPanelOps
             tooltip += "\n" + ModdingScreenText.Get(BmmText.DialogAnnotationNotes, "Notes") + ": " + preview;
         }
         if (ModAnnotationRules.HasTags(annotation))
-            tooltip += "\n" + ModdingScreenText.Get("DIALOG.ANNOTATION.TAGS", "Tags") + ": " + ModAnnotationRules.FormatTags(annotation.Tags);
+            tooltip += "\n" + ModdingScreenText.Get(BmmText.DialogAnnotationTags, "Tags") + ": " + ModAnnotationRules.FormatTags(annotation.Tags);
 
         return tooltip;
     }
@@ -321,7 +321,9 @@ internal static class ModdingScreenInfoPanelOps
             return string.Empty;
 
         return result.MatchFields.Count > 1
-            ? ModSearchRules.FormatMatchFields(result)
+            ? string.Join(", ", result.MatchFieldKeys.Zip(
+                ModSearchRules.FormatMatchFieldFallbacks(result),
+                (key, fallback) => ModdingScreenText.Get(key, fallback)))
             : string.IsNullOrWhiteSpace(result.MatchReasonKey)
                 ? result.MatchReason
                 : ModdingScreenText.Get(result.MatchReasonKey, result.MatchReason);

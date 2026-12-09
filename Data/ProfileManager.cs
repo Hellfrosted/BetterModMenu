@@ -619,9 +619,16 @@ public static class ProfileManager
     internal static LaunchRecord? PlannedLaunch => _plannedLaunch;
 
     // Set at the first main menu when the previous launch never reached it and something
-    // besides a version update changed since the last working setup. No dialog is shown yet:
-    // wiring a prompt to this (Restore / Keep) is left to the integrator.
+    // besides a version update changed since the last working setup. Taken once by the
+    // notice dialog (ModdingScreenDialogs.ShowLaunchNotice).
     internal static (LaunchRecord Working, List<LaunchChange> Changes)? LaunchNotice { get; private set; }
+
+    internal static (LaunchRecord Working, List<LaunchChange> Changes)? TakeLaunchNotice()
+    {
+        var notice = LaunchNotice;
+        LaunchNotice = null;
+        return notice;
+    }
 
     internal static string LaunchRecordDirectory => Path.GetDirectoryName(SavePath) ?? string.Empty;
 

@@ -109,7 +109,7 @@ internal sealed class GroupBarControls(
         if (SelectedChipButton != null)
         {
             SelectedChipButton.Visible = visible;
-            SelectedChipButton.Text = ModdingScreenText.Format("BMM.SELECTION.CHIP", "Selected ({0})", count);
+            SelectedChipButton.Text = ModdingScreenText.Format(BmmText.SelectionChipFormat, "Selected ({0})", count);
         }
 
         if (EnableSelectedButton != null)
@@ -361,11 +361,11 @@ internal static class ModdingScreenBars
         searchInput.TextChanged += text => onSearchChanged(text);
         searchBar.AddChild(searchInput);
 
-        var allFilterButton = CreateShowFilterChip("All", "Show all mods, enabled and disabled.", ModShowFilter.All, onShowFilterChanged);
+        var allFilterButton = CreateShowFilterChip(ModdingScreenText.Get(BmmText.FilterAll, "All"), ModdingScreenText.Get(BmmText.FilterAllTooltip, "Show all mods, enabled and disabled."), ModShowFilter.All, onShowFilterChanged);
         searchBar.AddChild(allFilterButton);
-        var enabledFilterButton = CreateShowFilterChip("Enabled", "Show only enabled mods. Combines with the search text.", ModShowFilter.Enabled, onShowFilterChanged);
+        var enabledFilterButton = CreateShowFilterChip(ModdingScreenText.Get(BmmText.FilterEnabled, "Enabled"), ModdingScreenText.Get(BmmText.FilterEnabledTooltip, "Show only enabled mods. Combines with the search text."), ModShowFilter.Enabled, onShowFilterChanged);
         searchBar.AddChild(enabledFilterButton);
-        var disabledFilterButton = CreateShowFilterChip("Disabled", "Show only disabled mods. Combines with the search text.", ModShowFilter.Disabled, onShowFilterChanged);
+        var disabledFilterButton = CreateShowFilterChip(ModdingScreenText.Get(BmmText.FilterDisabled, "Disabled"), ModdingScreenText.Get(BmmText.FilterDisabledTooltip, "Show only disabled mods. Combines with the search text."), ModShowFilter.Disabled, onShowFilterChanged);
         searchBar.AddChild(disabledFilterButton);
         allFilterButton.ButtonPressed = true;
 
@@ -379,8 +379,8 @@ internal static class ModdingScreenBars
 
         var selectedChip = new Button
         {
-            Text = ModdingScreenText.Format("BMM.SELECTION.CHIP", "Selected ({0})", 0),
-            TooltipText = ModdingScreenText.Get("BMM.SELECTION.CHIP_TOOLTIP", "Clear the multi-selection (Ctrl-click to select more mods)."),
+            Text = ModdingScreenText.Format(BmmText.SelectionChipFormat, "Selected ({0})", 0),
+            TooltipText = ModdingScreenText.Get(BmmText.SelectionChipTooltip, "Clear the multi-selection (Ctrl-click to select more mods)."),
             Visible = false
         };
         ModdingScreenVanillaStyle.ApplyButton(selectedChip);
@@ -397,8 +397,8 @@ internal static class ModdingScreenBars
 
         var enableSelectedButton = new Button
         {
-            Text = ModdingScreenText.Get("BMM.SELECTION.ENABLE", "Enable"),
-            TooltipText = ModdingScreenText.Get("BMM.SELECTION.ENABLE_TOOLTIP", "Enable all selected mods."),
+            Text = ModdingScreenText.Get(BmmText.SelectionEnable, "Enable"),
+            TooltipText = ModdingScreenText.Get(BmmText.SelectionEnableTooltip, "Enable all selected mods."),
             Visible = false
         };
         ModdingScreenVanillaStyle.ApplyButton(enableSelectedButton);
@@ -407,8 +407,8 @@ internal static class ModdingScreenBars
 
         var disableSelectedButton = new Button
         {
-            Text = ModdingScreenText.Get("BMM.SELECTION.DISABLE", "Disable"),
-            TooltipText = ModdingScreenText.Get("BMM.SELECTION.DISABLE_TOOLTIP", "Disable all selected mods."),
+            Text = ModdingScreenText.Get(BmmText.SelectionDisable, "Disable"),
+            TooltipText = ModdingScreenText.Get(BmmText.SelectionDisableTooltip, "Disable all selected mods."),
             Visible = false
         };
         ModdingScreenVanillaStyle.ApplyButton(disableSelectedButton);
@@ -536,8 +536,8 @@ internal static class ModdingScreenBars
 
         var fixNowButton = new Button
         {
-            Text = ModdingScreenText.Get("DEPENDENCY.FIX_NOW", "Fix now"),
-            TooltipText = ModdingScreenText.Get("DEPENDENCY.FIX_NOW_TOOLTIP", "Turn on required mods and fix the saved load order.")
+            Text = ModdingScreenText.Get(BmmText.DependencyFixNow, "Fix now"),
+            TooltipText = ModdingScreenText.Get(BmmText.DependencyFixNowTooltip, "Turn on required mods and fix the saved load order.")
         };
         fixNowButton.AccessibilityName = fixNowButton.TooltipText;
         ModdingScreenVanillaStyle.ApplyButton(fixNowButton);
@@ -545,8 +545,8 @@ internal static class ModdingScreenBars
 
         var enableRequiredButton = new Button
         {
-            Text = ModdingScreenText.Get("DEPENDENCY.ENABLE_REQUIRED", "Enable required mods"),
-            TooltipText = ModdingScreenText.Get("DEPENDENCY.ENABLE_REQUIRED_TOOLTIP", "Turn on the mods that loaded mods need.")
+            Text = ModdingScreenText.Get(BmmText.DependencyEnableRequired, "Enable required mods"),
+            TooltipText = ModdingScreenText.Get(BmmText.DependencyEnableRequiredTooltip, "Turn on the mods that loaded mods need.")
         };
         enableRequiredButton.AccessibilityName = enableRequiredButton.TooltipText;
         ModdingScreenVanillaStyle.ApplyButton(enableRequiredButton);
@@ -619,7 +619,7 @@ internal static class ModdingScreenBars
         if (evaluation.UnmetCount > 0)
         {
             parts.Add(ModdingScreenText.Format(
-                "DEPENDENCY.BANNER_UNMET_FORMAT",
+                BmmText.DependencyBannerUnmetFormat,
                 "{0} mod(s) have unmet dependencies",
                 evaluation.UnmetCount));
         }
@@ -627,7 +627,7 @@ internal static class ModdingScreenBars
         if (failedModIds.Count > 0)
         {
             parts.Add(ModdingScreenText.Format(
-                "DEPENDENCY.BANNER_FAILED_FORMAT",
+                BmmText.DependencyBannerFailedFormat,
                 "{0} mod(s) failed to load",
                 failedModIds.Count));
         }
@@ -657,14 +657,14 @@ internal static class ModdingScreenBars
 
             string word = check.Problem switch
             {
-                ModDependencyProblem.Missing => "missing",
-                ModDependencyProblem.Off => "off",
-                ModDependencyProblem.Old => "too old",
-                ModDependencyProblem.LoadsBefore => "loads before",
-                _ => "unknown"
+                ModDependencyProblem.Missing => ModdingScreenText.Get(BmmText.DependencyProblemMissing, "missing"),
+                ModDependencyProblem.Off => ModdingScreenText.Get(BmmText.DependencyProblemOff, "off"),
+                ModDependencyProblem.Old => ModdingScreenText.Get(BmmText.DependencyProblemOld, "too old"),
+                ModDependencyProblem.LoadsBefore => ModdingScreenText.Get(BmmText.DependencyProblemLoadsBefore, "loads before"),
+                _ => ModdingScreenText.Get(BmmText.DependencyProblemUnknown, "unknown")
             };
             string line = ModdingScreenText.Format(
-                "DEPENDENCY.TOOLTIP_LINE_FORMAT",
+                BmmText.DependencyTooltipLineFormat,
                 "{0} needs {1} ({2})",
                 check.Mod.Id,
                 check.DependencyId,
@@ -677,7 +677,7 @@ internal static class ModdingScreenBars
         if (lines.Count > MaxDependencyTooltipLines)
         {
             shown.Add(ModdingScreenText.Format(
-                "DEPENDENCY.TOOLTIP_MORE_FORMAT",
+                BmmText.DependencyTooltipMoreFormat,
                 "+{0} more",
                 lines.Count - MaxDependencyTooltipLines));
         }
@@ -685,7 +685,7 @@ internal static class ModdingScreenBars
         if (failedModIds.Count > 0)
         {
             shown.Add(ModdingScreenText.Format(
-                "DEPENDENCY.TOOLTIP_FAILED_FORMAT",
+                BmmText.DependencyTooltipFailedFormat,
                 "Failed to load: {0}",
                 string.Join(", ", failedModIds.Take(MaxDependencyTooltipLines))));
         }
@@ -717,13 +717,13 @@ internal static class ModdingScreenBars
         }
 
         string message = ModdingScreenText.Format(
-            "DEPENDENCY.FIX_CONFIRM_FORMAT",
+            BmmText.DependencyFixConfirmFormat,
             "Turn on {0} required mod(s) and fix the saved load order for {1} mod(s) with unmet dependencies? Missing or too-old dependencies cannot be fixed here.",
             evaluation.NeededOff.Count,
             evaluation.UnmetCount);
         ModdingScreenDialogs.ShowConfirmDialog(
             screen,
-            ModdingScreenText.Get("DEPENDENCY.FIX_CONFIRM_TITLE", "Fix dependencies?"),
+            ModdingScreenText.Get(BmmText.DependencyFixConfirmTitle, "Fix dependencies?"),
             message,
             () =>
             {
