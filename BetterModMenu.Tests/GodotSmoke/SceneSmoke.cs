@@ -10,6 +10,7 @@ public partial class SceneSmoke : Node
     private NModdingScreen? _screen;
     private Harmony? _harmony;
     private int _stage;
+    private bool _pageDisabledSmoke;
     private static bool ScreenReadyCompleted;
     public static void MarkScreenReady() => ScreenReadyCompleted = true;
     public static bool SkipGameCallbacks() => false;
@@ -50,6 +51,12 @@ public partial class SceneSmoke : Node
             _harmony.Patch(typeof(NModdingScreen).GetMethod("_Ready")!, postfix: new HarmonyMethod(typeof(NModdingScreenPatch).GetMethod(nameof(NModdingScreenPatch.Postfix_Ready))!));
             var backup = typeof(ProfileManager).GetMethod("TryBackupResumeOnce", BindingFlags.Static | BindingFlags.NonPublic)!;
             _harmony.Patch(backup, prefix: new HarmonyMethod(typeof(SceneSmoke).GetMethod(nameof(SkipBackup))!));
+            _pageDisabledSmoke = System.Environment.GetEnvironmentVariable("BMM_SMOKE_PAGE_DISABLED") == "1";
+            if (_pageDisabledSmoke)
+            {
+                var mainType = typeof(ProfileManager).Assembly.GetType("BetterModMenu.Main", true)!;
+                mainType.GetProperty("PageDisabled", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!.GetSetMethod(true)!.Invoke(null, [true]);
+            }
             ProfileManager.ResetState();
             ProfileManager.ModNameStyles.Enabled = false;
             CallDeferred(Node.MethodName.AddChild, _screen);
@@ -64,6 +71,15 @@ public partial class SceneSmoke : Node
             if (_stage++ == 0)
             {
                 if (!ScreenReadyCompleted) throw new Exception("Game screen _Ready did not complete");
+                if (_pageDisabledSmoke)
+                {
+                    if (_screen.FindChild("BetterModMenuChrome", true, false) != null) throw new Exception("Chrome built while page disabled");
+                    NModdingScreenPatch.Postfix_Ready(_screen);
+                    if (_screen.GetChildren().Count(node => node.Name == "BetterModMenuNeedsUpdate") != 1) throw new Exception("Needs-update label missing or duplicated in disabled fallback");
+                    GD.Print("GAME_SCENE_VANILLA_FALLBACK_OK");
+                    GetTree().Quit();
+                    return;
+                }
                 var assembly = typeof(ProfileManager).Assembly;
                 var context = assembly.GetType("BetterModMenu.Patches.ModdingScreenContext", true)!;
                 var session = context.GetMethod("GetSession", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [_screen])!;

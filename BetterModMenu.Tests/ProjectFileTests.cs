@@ -176,6 +176,70 @@ public class ProjectFileTests
         CollectionAssert.Contains(cloudProperties.GetProperty("DefineConstants").GetString()!.Split(';'), "BETTERMODMENU_CLOUD_FEATURES");
     }
 
+    // Peer pin: SpireModManager reflects on these by string (its Bmm.cs); renaming one must fail here loudly.
+    [TestMethod]
+    public void PeerSurface_ModdingScreenContextMembersStillExist()
+    {
+        string source = ReadRepoFile("Patches/ModdingScreenContext.cs");
+        foreach (string member in new[]
+        {
+            "WeakReference<NModdingScreen>? _currentScreenRef",
+            "public static void TrackCurrentScreen(NModdingScreen screen)",
+            "public static ModdingScreenSession GetSession(NModdingScreen screen)",
+            "public static bool IsCurrentScreen(NModdingScreen? screen)",
+        })
+            StringAssert.Contains(source, member);
+    }
+
+    [TestMethod]
+    public void PeerSurface_PatchEntryPointsStillExist()
+    {
+        StringAssert.Contains(
+            ReadRepoFile("Patches/NModdingScreenPatch.cs"),
+            "public static void RefreshGroupsUI()");
+        StringAssert.Contains(
+            ReadRepoFile("Patches/ModdingScreenActionFlow.cs"),
+            "public static void UpdateChromeLayout(NModdingScreen screen)");
+        StringAssert.Contains(
+            ReadRepoFile("Patches/NModMenuRowPatch.cs"),
+            "internal static void RefreshVisibleModNames(NModdingScreen screen)");
+    }
+
+    [TestMethod]
+    public void PeerSurface_NodeNamesStillExist()
+    {
+        StringAssert.Contains(
+            ReadRepoFile("Patches/ModdingScreenConstants.cs"),
+            "ChromeRootName = \"BetterModMenuChrome\"");
+        StringAssert.Contains(
+            ReadRepoFile("Patches/ModdingScreenInfoPanelOps.cs"),
+            "\"BetterModMenuSelectedModActions\"");
+        StringAssert.Contains(
+            ReadRepoFile("Patches/NModMenuRowPatch.cs"),
+            "\"RowCustomControls\"");
+    }
+
+    [TestMethod]
+    public void Main_AppliesPatchesPerTypeWithFailSoftGate()
+    {
+        string main = ReadRepoFile("Main.cs");
+        StringAssert.Contains(main, "harmony.CreateClassProcessor(type).Patch()");
+        StringAssert.Contains(main, "typeof(NModdingScreenPatch)");
+        StringAssert.Contains(main, "typeof(NModMenuRowPatch)");
+        StringAssert.Contains(main, "typeof(NModInfoContainerPatch)");
+        StringAssert.Contains(main, "internal static bool PageDisabled");
+        StringAssert.Contains(main, "internal static IReadOnlyList<string> FailedPatches");
+        StringAssert.Contains(main, "Data.ProfileManager.LoadProfiles()");
+        StringAssert.Contains(main, "Data.ProfileManager.BuildManifestCache()");
+        Assert.IsFalse(main.Contains("PatchAll()"), "Main must patch per type so one failure cannot abort the rest");
+
+        string screenPatch = ReadRepoFile("Patches/NModdingScreenPatch.cs");
+        StringAssert.Contains(screenPatch, "Main.PageDisabled");
+        StringAssert.Contains(screenPatch, "\"BetterModMenuNeedsUpdate\"");
+    }
+
+    private static string ReadRepoFile(string path) => File.ReadAllText(Path.Combine(RepoRoot, path));
+
     private static JsonDocument QueryProject(params string[] arguments)
     {
         ProcessStartInfo startInfo = new("dotnet")

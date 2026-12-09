@@ -36,6 +36,24 @@ public static class NModdingScreenPatch
     [HarmonyPostfix]
     public static void Postfix_Ready(NModdingScreen __instance)
     {
+        if (Main.PageDisabled)
+        {
+            if (__instance.GetNodeOrNull("BetterModMenuNeedsUpdate") == null)
+            {
+                __instance.AddChild(new Label
+                {
+                    Name = "BetterModMenuNeedsUpdate",
+                    Text = T("BETTER_MOD_MENU.NEEDS_UPDATE", "Better Mod Menu needs an update for this game version. The vanilla mod list is shown."),
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                    Position = new Vector2(255, 24),
+                    Size = new Vector2(1472, 48),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+            }
+
+            return;
+        }
+
         ModdingScreenActionFlow.Ready(
             __instance,
             OnProfileSelected,
@@ -77,11 +95,6 @@ public static class NModdingScreenPatch
     private static bool TryGetCurrentScreen(out NModdingScreen? screen)
     {
         return ModdingScreenContext.TryGetCurrentScreen(out screen);
-    }
-
-    private static void UpdateChromeLayout(NModdingScreen screen)
-    {
-        ModdingScreenActionFlow.UpdateChromeLayout(screen);
     }
 
     private static void OnPortableModeToggled(bool isToggled)
