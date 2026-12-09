@@ -1,13 +1,20 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
+#if !BMM_TESTS
 using System.Reflection;
 using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Saves;
+#endif
 
 namespace BetterModMenu.Data;
 
+// Game-facing profile state. Excluded from the pure test build (BMM_TESTS is defined only
+// by the test project, which links this file for the launch-record rules below).
+#if !BMM_TESTS
 public static class ProfileManager
 {
     public const string ErrorRestoredProfileSaveCouldNotBeWritten = "The restored profile save could not be written.";
@@ -599,5 +606,354 @@ public static class ProfileManager
             foreach (string tag in tags)
                 yield return tag;
         }
+    }
+
+    // --- Launch records (appended region): pending/working snapshots beside the profile save.
+    // Fail-soft: every entry point swallows errors so a record problem never blocks startup.
+
+    private static LaunchRecord? _plannedLaunch;
+    private static LaunchRecord? _failedLaunch;
+    private static LaunchRecord? _workingLaunch;
+    private static bool _launchRecordSettled;
+
+    internal static LaunchRecord? PlannedLaunch => _plannedLaunch;
+
+    // Set at the first main menu when the previous launch never reached it and something
+    // besides a version update changed since the last working setup. No dialog is shown yet:
+    // wiring a prompt to this (Restore / Keep) is left to the integrator.
+    internal static (LaunchRecord Working, List<LaunchChange> Changes)? LaunchNotice { get; private set; }
+
+    internal static string LaunchRecordDirectory => Path.GetDirectoryName(SavePath) ?? string.Empty;
+
+    internal static void BeginLaunchRecord()
+    {
+        try
+        {
+            var planned = CaptureLaunchRecord();
+            if (planned == null)
+                return; // ModManager not ready yet; retried lazily (EnsureLaunchRecordSnapshot).
+            (_failedLaunch, _workingLaunch) = LaunchRecordStore.Begin(LaunchRecordDirectory, planned);
+            _plannedLaunch = planned;
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Could not record this launch:\n{ex}");
+        }
+    }
+
+    internal static void EnsureLaunchRecordSnapshot()
+    {
+        if (_plannedLaunch == null)
+            BeginLaunchRecord();
+    }
+
+    internal static void LaunchRecordMenuReached()
+    {
+        if (_launchRecordSettled || _plannedLaunch == null)
+            return;
+        _launchRecordSettled = true;
+        try
+        {
+            var saved = _plannedLaunch with { At = DateTime.Now };
+            var changes = LaunchRecordStore.Reached(LaunchRecordDirectory, saved, _failedLaunch, _workingLaunch);
+            if (changes.Count == 0 || _workingLaunch == null)
+                return;
+            if (IsCompetingModEnabledNow())
+            {
+                ModLogger.Info("SpireModManager is enabled, so BetterModMenu suppresses its own last-launch notice.");
+                return;
+            }
+            LaunchNotice = (_workingLaunch, changes);
+            ModLogger.Warn($"Last launch did not reach the main menu. Changes since the last working setup ({_workingLaunch.At:yyyy-MM-dd HH:mm}): {string.Join(", ", changes.Select(c => $"{c.Id} {c.Kind}".TrimEnd()))}");
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Could not settle the launch record:\n{ex}");
+        }
+    }
+
+    // Writes the last working setup back to the game's mod list, saves settings, then relaunches.
+    // The notice dialog that would offer this is integrator wiring; this is the method it calls.
+    internal static bool RestoreWorkingLaunchAndRelaunch()
+    {
+        try
+        {
+            var working = LaunchRecordStore.Read(Path.Combine(LaunchRecordDirectory, LaunchRecordStore.WorkingFileName));
+            var settings = SaveManager.Instance?.SettingsSave?.ModSettings;
+            if (working == null || settings?.ModList == null)
+                return false;
+
+            var installed = CaptureCurrentModEntries() ?? [];
+            var restored = new List<SettingsSaveMod>();
+            foreach (var entry in LaunchRecordStore.BuildRestoreEntries(working.Entries, installed))
+            {
+                if (!Enum.TryParse<ModSource>(entry.Source, out var source))
+                    continue;
+                restored.Add(new SettingsSaveMod { Id = entry.Id, Source = source, IsEnabled = entry.Enabled });
+            }
+            if (restored.Count == 0)
+                return false;
+
+            settings.ModList.Clear();
+            settings.ModList.AddRange(restored);
+            SaveManager.Instance?.SaveSettings();
+            ModLogger.Info("Restored the last working mod list; relaunching.");
+            return GameRelauncher.Relaunch();
+        }
+        catch (Exception ex)
+        {
+            ModLogger.Error($"Could not restore the last working mod list:\n{ex}");
+            return false;
+        }
+    }
+
+    private static LaunchRecord? CaptureLaunchRecord()
+    {
+        var entries = CaptureCurrentModEntries();
+        return entries == null ? null : new LaunchRecord(DateTime.Now, CaptureGameVersion(), entries);
+    }
+
+    // Installed mods with their saved on/off state (default on when the saved list has no entry).
+    internal static List<LaunchEntry>? CaptureCurrentModEntries()
+    {
+        var mods = ModManager.Mods;
+        if (mods == null || mods.Count == 0)
+            return null;
+
+        var enabledByKey = new Dictionary<(string Id, string Source), bool>();
+        var modList = SaveManager.Instance?.SettingsSave?.ModSettings?.ModList;
+        if (modList != null)
+        {
+            foreach (var mod in modList)
+            {
+                if (!string.IsNullOrWhiteSpace(mod.Id))
+                    enabledByKey[(mod.Id, mod.Source.ToString())] = mod.IsEnabled;
+            }
+        }
+
+        var entries = new List<LaunchEntry>();
+        foreach (var mod in mods)
+        {
+            string id = mod.manifest?.id ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(id))
+                continue;
+            string source = mod.modSource.ToString();
+            bool enabled = !enabledByKey.TryGetValue((id, source), out bool isEnabled) || isEnabled;
+            entries.Add(new LaunchEntry(id, source, enabled, mod.manifest?.version));
+        }
+        return entries.Count == 0 ? null : entries;
+    }
+
+    private static string? CaptureGameVersion()
+    {
+        try
+        {
+            var info = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance?.ReleaseInfo;
+            return info == null ? null : $"{info.Version} ({info.Commit})";
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsCompetingModEnabledNow()
+    {
+        try
+        {
+            var entries = CaptureCurrentModEntries();
+            return entries != null && LaunchRecordStore.IsCompetingModEnabled(entries);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+}
+#endif
+
+// Launch-record types and rules. Pure (BCL only) so the test project can compile this file
+// with BMM_TESTS and exercise them without the game.
+public sealed record LaunchEntry(string Id, string Source, bool Enabled, string? Version);
+
+public sealed record LaunchRecord(DateTime At, string? GameVersion, List<LaunchEntry> Entries);
+
+public enum LaunchChangeKind { New, Enabled, Disabled, Updated, Order }
+
+public sealed record LaunchChange(LaunchChangeKind Kind, string Id, string? From = null, string? To = null);
+
+public static class LaunchRecordStore
+{
+    public const string PendingFileName = "launch-pending.json";
+    public const string WorkingFileName = "last-working.json";
+    public const string SelfModId = "BetterModMenu";
+    public const string CompetingModId = "SpireModManager";
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    // Reads the previous launch's pending record and the last working setup, then writes this
+    // launch's pending record. A pending record no newer than the working setup is discarded:
+    // that launch reached the menu and already replaced it.
+    public static (LaunchRecord? Failed, LaunchRecord? Working) Begin(string directory, LaunchRecord planned)
+    {
+        var failed = Read(Path.Combine(directory, PendingFileName));
+        var working = Read(Path.Combine(directory, WorkingFileName));
+        if (failed != null && working != null && failed.At <= working.At)
+            failed = null;
+        Directory.CreateDirectory(directory);
+        WriteAtomic(Path.Combine(directory, PendingFileName), planned);
+        return (failed, working);
+    }
+
+    // This launch worked: delete its pending record, save it as the last working setup, and
+    // return what the failed launch before it changed since the working setup. Empty when the
+    // failed launch loaded the same mods or only updated versions (nothing Restore could undo).
+    public static List<LaunchChange> Reached(string directory, LaunchRecord saved, LaunchRecord? failed, LaunchRecord? working)
+    {
+        try
+        {
+            string pending = Path.Combine(directory, PendingFileName);
+            if (File.Exists(pending))
+                File.Delete(pending);
+        }
+        catch (Exception)
+        {
+            // Next Begin ignores a pending record no newer than the working setup.
+        }
+        WriteAtomic(Path.Combine(directory, WorkingFileName), saved);
+        if (failed == null || working == null)
+            return [];
+        if (failed.Entries.SequenceEqual(saved.Entries))
+            return [];
+        var changes = Diff(failed.Entries, working.Entries);
+        return changes.Any(c => c.Kind != LaunchChangeKind.Updated) ? changes : [];
+    }
+
+    // What tried changed since working: mods new/enabled/disabled/updated, and whether mods
+    // enabled in both load in another order. BetterModMenu itself is never reported.
+    public static List<LaunchChange> Diff(IReadOnlyList<LaunchEntry> tried, IReadOnlyList<LaunchEntry> working)
+    {
+        var workingByKey = ByKey(working);
+        var changes = new List<LaunchChange>();
+        foreach (var mod in ByKey(tried).Values)
+        {
+            if (IsSelf(mod.Id))
+                continue;
+            if (!workingByKey.TryGetValue((mod.Id, mod.Source), out var was))
+            {
+                if (mod.Enabled)
+                    changes.Add(new LaunchChange(LaunchChangeKind.New, mod.Id));
+            }
+            else if (mod.Enabled != was.Enabled)
+                changes.Add(new LaunchChange(mod.Enabled ? LaunchChangeKind.Enabled : LaunchChangeKind.Disabled, mod.Id));
+            else if (mod.Enabled && !string.IsNullOrEmpty(was.Version) && !string.IsNullOrEmpty(mod.Version) && mod.Version != was.Version)
+                changes.Add(new LaunchChange(LaunchChangeKind.Updated, mod.Id, was.Version, mod.Version));
+        }
+
+        var both = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var mod in tried)
+        {
+            if (mod != null && mod.Enabled && !IsSelf(mod.Id)
+                && workingByKey.TryGetValue((mod.Id, mod.Source), out var was) && was.Enabled)
+                both.Add(mod.Id);
+        }
+        if (!RankedIds(tried, both).SequenceEqual(RankedIds(working, both)))
+            changes.Add(new LaunchChange(LaunchChangeKind.Order, string.Empty));
+        return changes;
+    }
+
+    // True when the competing crash-dialog mod is installed and enabled: suppress our own
+    // notice/restore UI so the two don't fight over the same failure.
+    public static bool IsCompetingModEnabled(IEnumerable<LaunchEntry> entries) =>
+        entries.Any(e => e != null && e.Enabled && string.Equals(e.Id, CompetingModId, StringComparison.Ordinal));
+
+    // The mod list a restore writes: the working setup in its order (BetterModMenu always on),
+    // then mods installed since it, off.
+    public static List<LaunchEntry> BuildRestoreEntries(IReadOnlyList<LaunchEntry> working, IReadOnlyList<LaunchEntry> installed)
+    {
+        var result = new List<LaunchEntry>();
+        var known = new HashSet<(string Id, string Source)>();
+        foreach (var entry in working)
+        {
+            if (entry == null || string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Source))
+                continue;
+            known.Add((entry.Id, entry.Source));
+            result.Add(IsSelf(entry.Id) ? entry with { Enabled = true } : entry);
+        }
+        foreach (var entry in installed)
+        {
+            if (entry == null || string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Source))
+                continue;
+            if (known.Add((entry.Id, entry.Source)))
+                result.Add(entry with { Enabled = false });
+        }
+        return result;
+    }
+
+    // A record from its file, or null. Entries missing id/source, or a missing time, make the
+    // whole record count as none: a partial record can't be restored safely.
+    public static LaunchRecord? Read(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+                return null;
+            var record = JsonSerializer.Deserialize<LaunchRecord>(File.ReadAllText(path), JsonOptions);
+            if (record?.Entries == null || record.At == default)
+                return null;
+            if (record.Entries.Any(e => e == null || string.IsNullOrWhiteSpace(e.Id) || string.IsNullOrWhiteSpace(e.Source)))
+                return null;
+            return record;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    public static void WriteAtomic(string path, LaunchRecord record)
+    {
+        string? folder = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(folder))
+            Directory.CreateDirectory(folder);
+        string tempPath = path + ".tmp";
+        try
+        {
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(record, JsonOptions));
+            File.Move(tempPath, path, true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch (Exception) { }
+            throw;
+        }
+    }
+
+    private static bool IsSelf(string? id) => string.Equals(id, SelfModId, StringComparison.Ordinal);
+
+    // One entry per id+source: the enabled copy if there is one, else the first.
+    private static Dictionary<(string Id, string Source), LaunchEntry> ByKey(IEnumerable<LaunchEntry> entries)
+    {
+        var byKey = new Dictionary<(string Id, string Source), LaunchEntry>();
+        foreach (var entry in entries)
+        {
+            if (entry == null || string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Source))
+                continue;
+            var key = (entry.Id, entry.Source);
+            if (!byKey.TryGetValue(key, out var existing) || (!existing.Enabled && entry.Enabled))
+                byKey[key] = entry;
+        }
+        return byKey;
+    }
+
+    private static List<string> RankedIds(IReadOnlyList<LaunchEntry> entries, HashSet<string> ids)
+    {
+        var last = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i] != null && !string.IsNullOrWhiteSpace(entries[i].Id))
+                last[entries[i].Id] = i;
+        }
+        return last.Where(p => ids.Contains(p.Key)).OrderBy(p => p.Value).Select(p => p.Key).ToList();
     }
 }

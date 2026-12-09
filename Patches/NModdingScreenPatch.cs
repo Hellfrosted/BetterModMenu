@@ -73,6 +73,9 @@ public static class NModdingScreenPatch
             RenameGroup,
             MoveGroup,
             ToggleAllInGroup);
+        // Lazy launch-record fallback (no-op when Initialize already took the snapshot).
+        ProfileManager.EnsureLaunchRecordSnapshot();
+        EnsureRelaunchButton(__instance);
     }
 
     [HarmonyPatch(nameof(NModdingScreen._ExitTree))]
@@ -391,5 +394,58 @@ public static class NModdingScreenPatch
     {
         if (ModdingScreenProfileOps.TryDeleteCurrentProfile(out var profile) && profile != null)
             RefreshAfterProfileSelection(profile);
+    }
+
+    // Relaunch sits in the existing group-bar primary row; added once per screen.
+    private static void EnsureRelaunchButton(NModdingScreen screen)
+    {
+        var controls = ModdingScreenContext.GetSession(screen).GroupBarControls;
+        if (controls?.PrimaryRow == null)
+            return;
+        if (controls.PrimaryRow.GetNodeOrNull<Button>("BetterModMenuRelaunchButton") != null)
+            return;
+
+        var button = new Button
+        {
+            Name = "BetterModMenuRelaunchButton",
+            Text = T("LAUNCH.RELAUNCH_BUTTON", "Relaunch"),
+            TooltipText = T("LAUNCH.RELAUNCH_TOOLTIP", "Relaunch Game: restart so enabled, disabled, and reordered mods take effect.")
+        };
+        ModdingScreenVanillaStyle.ApplyButton(button);
+        button.Pressed += () => OnRelaunchPressed(screen);
+        controls.PrimaryRow.AddChild(button);
+        if (GodotObject.IsInstanceValid(controls.FlexibleSpacer))
+            controls.PrimaryRow.MoveChild(button, controls.FlexibleSpacer.GetIndex());
+    }
+
+    private static void OnRelaunchPressed(NModdingScreen screen)
+    {
+        if (!ModdingScreenContext.IsCurrentScreen(screen))
+            return;
+
+        int pendingChanges = 0;
+        try
+        {
+            var planned = ProfileManager.PlannedLaunch;
+            var now = ProfileManager.CaptureCurrentModEntries();
+            if (planned != null && now != null)
+                pendingChanges = LaunchRecordStore.Diff(now, planned.Entries).Count;
+        }
+        catch (System.Exception)
+        {
+            pendingChanges = 0; // fail soft: relaunch without the count
+        }
+
+        if (pendingChanges > 0)
+        {
+            // Cancel undoes nothing: no fixes are made before confirming (slim version).
+            ModdingScreenDialogs.ShowConfirmDialog(
+                screen,
+                T("LAUNCH.RELAUNCH_TITLE", "Relaunch Game"),
+                F("LAUNCH.RELAUNCH_CONFIRM_FORMAT", "{0} mod change(s) since this launch will take effect on restart. Relaunch now?", pendingChanges),
+                () => GameRelauncher.Relaunch());
+            return;
+        }
+        GameRelauncher.Relaunch();
     }
 }

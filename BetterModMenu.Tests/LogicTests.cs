@@ -3198,5 +3198,296 @@ public class LogicTests
             ModSearchRules.Evaluate(documents, string.Empty, ModShowFilter.All).Select(result => result.ModId).ToList());
     }
 
+    // ===== Launch records + relaunch args (P2 slim, appended) =====
+
+    private static LaunchEntry LE(string id, bool enabled, string? version = "1.0", string source = "Workshop") =>
+        new(id, source, enabled, version);
+
+    private static LaunchRecord LR(DateTime at, params LaunchEntry[] entries) =>
+        new(at, "1", entries.ToList());
+
+    private static void AssertLaunchRecordEqual(LaunchRecord expected, LaunchRecord? actual)
+    {
+        Assert.IsNotNull(actual);
+        Assert.AreEqual(expected.At, actual!.At);
+        Assert.AreEqual(expected.GameVersion, actual.GameVersion);
+        CollectionAssert.AreEqual(expected.Entries, actual.Entries);
+    }
+
+    [TestMethod]
+    public void RelaunchArgs_StripsWindowFlagsAndResolutionPositionValues()
+    {
+        var args = RelaunchArgsBuilder.Build(
+            ["--fullscreen", "--resolution", "1920x1080", "--position", "10,20", "--seed", "ABC", "-w", "-f"],
+            [],
+            RelaunchWindowMode.Fullscreen, 800, 600, 0, 0);
+
+        CollectionAssert.AreEqual(new[] { "--seed", "ABC", "--fullscreen" }, args);
+    }
+
+    [TestMethod]
+    public void RelaunchArgs_AppendsWindowModeSizeAndPosition()
+    {
+        CollectionAssert.AreEqual(
+            new[] { "--windowed", "--resolution", "1600x900", "--position", "40,30" },
+            RelaunchArgsBuilder.Build([], [], RelaunchWindowMode.Windowed, 1600, 900, 40, 30));
+        CollectionAssert.AreEqual(
+            new[] { "--maximized" },
+            RelaunchArgsBuilder.Build(["-m"], [], RelaunchWindowMode.Maximized, 1600, 900, 40, 30));
+        CollectionAssert.AreEqual(
+            Array.Empty<string>(),
+            RelaunchArgsBuilder.Build([], [], RelaunchWindowMode.Windowed, 0, 0, 40, 30));
+        CollectionAssert.AreEqual(
+            Array.Empty<string>(),
+            RelaunchArgsBuilder.Build([], [], RelaunchWindowMode.Minimized, 1600, 900, 40, 30));
+    }
+
+    [TestMethod]
+    public void RelaunchArgs_StripsInlineResolutionAndPositionForms()
+    {
+        var args = RelaunchArgsBuilder.Build(
+            ["--resolution=800x600", "--position=1,2", "--seed", "X"],
+            [],
+            RelaunchWindowMode.Minimized, 0, 0, 0, 0);
+
+        CollectionAssert.AreEqual(new[] { "--seed", "X" }, args);
+    }
+
+    [TestMethod]
+    public void RelaunchArgs_StripsConnectLobbyValueAndInlineForm()
+    {
+        CollectionAssert.AreEqual(
+            new[] { "--seed", "ABC" },
+            RelaunchArgsBuilder.Build(["+connect_lobby", "109775241000000001", "--seed", "ABC"], [], RelaunchWindowMode.Minimized, 0, 0, 0, 0));
+        CollectionAssert.AreEqual(
+            new[] { "--seed", "ABC" },
+            RelaunchArgsBuilder.Build(["+connect_lobby=109775241000000001", "--seed", "ABC"], [], RelaunchWindowMode.Minimized, 0, 0, 0, 0));
+        // A following flag is not the lobby id, so it stays.
+        CollectionAssert.AreEqual(
+            new[] { "--seed", "ABC" },
+            RelaunchArgsBuilder.Build(["+connect_lobby", "--seed", "ABC"], [], RelaunchWindowMode.Minimized, 0, 0, 0, 0));
+    }
+
+    [TestMethod]
+    public void RelaunchArgs_RecoversRendererFromProcessArgsOnce()
+    {
+        var recovered = RelaunchArgsBuilder.Build(
+            [],
+            ["SlayTheSpire2.exe", "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility"],
+            RelaunchWindowMode.Maximized, 0, 0, 0, 0);
+        CollectionAssert.AreEqual(
+            new[] { "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--maximized" },
+            recovered);
+
+        // Given renderer options are dropped and the process ones win, exactly once.
+        var replaced = RelaunchArgsBuilder.Build(
+            ["--rendering-driver", "d3d12"],
+            ["SlayTheSpire2.exe", "--rendering-driver", "opengl3"],
+            RelaunchWindowMode.Minimized, 0, 0, 0, 0);
+        CollectionAssert.AreEqual(new[] { "--rendering-driver", "opengl3" }, replaced);
+
+        // No value after the option: nothing recovered.
+        CollectionAssert.AreEqual(
+            Array.Empty<string>(),
+            RelaunchArgsBuilder.Build([], ["SlayTheSpire2.exe", "--rendering-driver"], RelaunchWindowMode.Minimized, 0, 0, 0, 0));
+    }
+
+    [TestMethod]
+    public void LaunchDiff_SameEntriesHaveNoChanges()
+    {
+        var entries = new[] { LE("A", true), LE("B", false) };
+
+        Assert.AreEqual(0, LaunchRecordStore.Diff(entries, entries).Count);
+    }
+
+    [TestMethod]
+    public void LaunchDiff_ReportsNewEnabledDisabledAndUpdated()
+    {
+        var working = new[] { LE("A", true, "1.0"), LE("B", true), LE("C", false) };
+        var tried = new[] { LE("A", true, "2.0"), LE("B", false), LE("C", true), LE("D", true), LE("E", false) };
+
+        var changes = LaunchRecordStore.Diff(tried, working);
+
+        CollectionAssert.AreEqual(
+            new[] { LaunchChangeKind.Updated, LaunchChangeKind.Disabled, LaunchChangeKind.Enabled, LaunchChangeKind.New },
+            changes.Select(c => c.Kind).ToList());
+        Assert.AreEqual("A", changes[0].Id);
+        Assert.AreEqual("1.0", changes[0].From);
+        Assert.AreEqual("2.0", changes[0].To);
+        // A new mod that is off, and a mod missing from tried, are not changes.
+        Assert.IsFalse(changes.Any(c => c.Id == "E"));
+    }
+
+    [TestMethod]
+    public void LaunchDiff_ReportsOrderOnlyWhenBothEnabledOrderChanges()
+    {
+        var working = new[] { LE("A", true), LE("B", true) };
+        var tried = new[] { LE("B", true), LE("A", true) };
+
+        var changes = LaunchRecordStore.Diff(tried, working);
+
+        Assert.AreEqual(1, changes.Count);
+        Assert.AreEqual(LaunchChangeKind.Order, changes[0].Kind);
+    }
+
+    [TestMethod]
+    public void LaunchDiff_ExcludesBetterModMenuItself()
+    {
+        var working = new[] { LE("BetterModMenu", true, "1.0"), LE("A", true) };
+        var tried = new[] { LE("BetterModMenu", false, "9.9"), LE("A", true) };
+
+        Assert.AreEqual(0, LaunchRecordStore.Diff(tried, working).Count);
+    }
+
+    [TestMethod]
+    public void LaunchRecordStore_BeginDiscardsStalePendingAndWritesNewPending()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            var at = new DateTime(2026, 1, 1, 12, 0, 0);
+            LaunchRecordStore.WriteAtomic(
+                Path.Combine(directory, LaunchRecordStore.WorkingFileName),
+                LR(at, LE("A", true)));
+            LaunchRecordStore.WriteAtomic(
+                Path.Combine(directory, LaunchRecordStore.PendingFileName),
+                LR(at, LE("A", false))); // no newer than working: stale
+
+            var planned = LR(at.AddHours(1), LE("A", true));
+            var (failed, working) = LaunchRecordStore.Begin(directory, planned);
+
+            Assert.IsNull(failed);
+            Assert.IsNotNull(working);
+            Assert.AreEqual(at, working.At);
+            AssertLaunchRecordEqual(planned, LaunchRecordStore.Read(Path.Combine(directory, LaunchRecordStore.PendingFileName)));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
+    public void LaunchRecordStore_RecordsWithMissingFieldsReadAsNone()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string path = Path.Combine(directory, "bad.json");
+            File.WriteAllText(path, """
+            { "At": "2026-01-01T12:00:00", "GameVersion": "1", "Entries": [ { "Id": "A", "Enabled": true, "Version": "1.0" } ] }
+            """);
+            Assert.IsNull(LaunchRecordStore.Read(path));
+
+            File.WriteAllText(path, """
+            { "GameVersion": "1", "Entries": [ { "Id": "A", "Source": "Workshop", "Enabled": true } ] }
+            """);
+            Assert.IsNull(LaunchRecordStore.Read(path));
+
+            File.WriteAllText(path, "{ not json");
+            Assert.IsNull(LaunchRecordStore.Read(path));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
+    public void LaunchRecordStore_ReachedPromotesWorkingDeletesPendingAndDiffsFailedLaunch()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            var at = new DateTime(2026, 1, 1, 12, 0, 0);
+            var working = LR(at, LE("A", true), LE("B", true));
+            LaunchRecordStore.WriteAtomic(Path.Combine(directory, LaunchRecordStore.WorkingFileName), working);
+
+            var failedPlanned = LR(at.AddHours(1), LE("A", false), LE("B", true), LE("C", true));
+            var (failed, readWorking) = LaunchRecordStore.Begin(directory, failedPlanned);
+            Assert.IsNull(failed);
+            AssertLaunchRecordEqual(working, readWorking);
+
+            // This launch reached the menu after turning A back on, so it differs from the failed launch.
+            var saved = LR(at.AddHours(2), LE("A", true), LE("B", true), LE("C", true));
+            var changes = LaunchRecordStore.Reached(directory, saved, failedPlanned, working);
+
+            CollectionAssert.AreEquivalent(
+                new[] { LaunchChangeKind.Disabled, LaunchChangeKind.New },
+                changes.Select(c => c.Kind).ToList());
+            Assert.IsFalse(File.Exists(Path.Combine(directory, LaunchRecordStore.PendingFileName)));
+            AssertLaunchRecordEqual(saved, LaunchRecordStore.Read(Path.Combine(directory, LaunchRecordStore.WorkingFileName)));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
+    public void LaunchRecordStore_ReachedReturnsNoNoticeForSameLoadOrUpdateOnly()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            var at = new DateTime(2026, 1, 1, 12, 0, 0);
+            var working = LR(at, LE("A", true, "1.0"));
+            var failed = LR(at.AddHours(1), LE("A", true, "2.0"));
+
+            // Only a version update since the working setup: no notice.
+            Assert.AreEqual(0, LaunchRecordStore.Reached(directory, failed, failed, working).Count);
+
+            // This launch loaded exactly what the failed launch tried: no notice.
+            var failedDisabled = LR(at.AddHours(1), LE("A", false, "1.0"));
+            Assert.AreEqual(0, LaunchRecordStore.Reached(directory, failedDisabled, failedDisabled, working).Count);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [TestMethod]
+    public void IsCompetingModEnabled_RequiresSpireModManagerEnabled()
+    {
+        Assert.IsTrue(LaunchRecordStore.IsCompetingModEnabled([LE("SpireModManager", true)]));
+        Assert.IsFalse(LaunchRecordStore.IsCompetingModEnabled([LE("SpireModManager", false)]));
+        Assert.IsFalse(LaunchRecordStore.IsCompetingModEnabled([LE("BetterModMenu", true), LE("A", true)]));
+        Assert.IsFalse(LaunchRecordStore.IsCompetingModEnabled([]));
+    }
+
+    [TestMethod]
+    public void BuildRestoreEntries_KeepsWorkingOrderForcesSelfOnAndTurnsNewModsOff()
+    {
+        var working = new[] { LE("A", true), LE("B", false), LE("BetterModMenu", false) };
+        var installed = new[] { LE("A", false), LE("B", true), LE("BetterModMenu", true), LE("C", true) };
+
+        var restored = LaunchRecordStore.BuildRestoreEntries(working, installed);
+
+        CollectionAssert.AreEqual(new[] { "A", "B", "BetterModMenu", "C" }, restored.Select(e => e.Id).ToList());
+        CollectionAssert.AreEqual(new[] { true, false, true, false }, restored.Select(e => e.Enabled).ToList());
+    }
+
+    [TestMethod]
+    public void LaunchRecordStore_WriteAtomicRoundTripsRecord()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string path = Path.Combine(directory, "nested", "launch-pending.json");
+            var record = new LaunchRecord(new DateTime(2026, 1, 1, 12, 0, 0), "1.2 (abc)", [LE("A", true, null)]);
+
+            LaunchRecordStore.WriteAtomic(path, record);
+
+            AssertLaunchRecordEqual(record, LaunchRecordStore.Read(path));
+            Assert.IsFalse(File.Exists(path + ".tmp"));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
 
 }
+

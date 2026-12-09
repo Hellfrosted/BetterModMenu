@@ -4,6 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- BMM_TESTS compiles only the pure parts of Main.cs/ProfileManager.cs (see those files). -->
+    <DefineConstants>$(DefineConstants);BMM_TESTS</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -51,5 +53,7 @@
     <Compile Include="..\Patches\ModOrderRules.cs" Link="Patches\ModOrderRules.cs" />
     <Compile Include="..\Patches\ModdingScreenProfileOps.cs" Link="Patches\ModdingScreenProfileOps.cs" />
     <Compile Include="..\Patches\WorkshopTagRefreshNode.cs" Link="Patches\WorkshopTagRefreshNode.cs" />
+    <Compile Include="..\Main.cs" Link="Main.cs" />
+    <Compile Include="..\Data\ProfileManager.cs" Link="Data\ProfileManager.cs" />
   </ItemGroup>
 </Project>
