@@ -6,16 +6,25 @@ namespace BetterModMenu.Data;
 
 internal static class ModListExportInputCollector
 {
+    // Inputs in the game's ModList load order (the settings list is the truth for
+    // order and enabled state); live mods the settings list does not name keep
+    // their relative order after the listed ones.
     public static List<InstalledModExportInput> Collect(IEnumerable<string> manifestExtensions)
     {
         var enabledById = new Dictionary<string, bool>(System.StringComparer.Ordinal);
+        var loadOrderById = new Dictionary<string, int>(System.StringComparer.Ordinal);
         var settingsMods = SaveManager.Instance?.SettingsSave?.ModSettings?.ModList;
         if (settingsMods != null)
         {
-            foreach (var mod in settingsMods)
+            for (int i = 0; i < settingsMods.Count; i++)
             {
+                var mod = settingsMods[i];
                 if (!string.IsNullOrWhiteSpace(mod.Id))
+                {
                     enabledById[mod.Id] = mod.IsEnabled;
+                    if (!loadOrderById.ContainsKey(mod.Id))
+                        loadOrderById[mod.Id] = i;
+                }
             }
         }
 
@@ -40,12 +49,13 @@ internal static class ModListExportInputCollector
                 ModId = modId,
                 Enabled = !enabledById.TryGetValue(modId, out bool isEnabled) || isEnabled,
                 ManifestPath = manifestPath,
-                WorkshopUrl = workshopUrl
+                WorkshopUrl = workshopUrl,
+                Source = workshopUrl.Length > 0 ? ModListExportBuilder.SourceWorkshop : ModListExportBuilder.SourceLocal
             });
         }
 
         return inputs
-            .OrderBy(input => input.ModId, System.StringComparer.OrdinalIgnoreCase)
+            .OrderBy(input => loadOrderById.TryGetValue(input.ModId, out int loadOrder) ? loadOrder : int.MaxValue)
             .ToList();
     }
 }

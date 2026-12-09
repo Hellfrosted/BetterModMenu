@@ -303,6 +303,109 @@ public static class ProfileManager
         return TryExportModList(inputs, out exportPath);
     }
 
+    // --- Mod list CSV import apply (append-only glue for the csv-import slice) ---
+    // INTEGRATOR ADAPTER: ModProfile stores only DisabledMods today, so the plan's
+    // source-aware entries (id, source, enabled, workshop item for missing mods) are
+    // flattened by ToImportedDisabledMods below and a missing enabled workshop mod's
+    // item link is not retained. When the profile model gains source-aware entries,
+    // swap that one method (and the Tags note in the annotation merge) and nothing
+    // else here changes. Rollback follows the profile-selection pattern: restore the
+    // cloned state and save it back.
+    internal static bool TryApplyModListImport(ModListImportPlan plan, string profileName, out int newProfileIndex, out string? error)
+    {
+        newProfileIndex = -1;
+        error = null;
+        string trimmedName = profileName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            error = "No name was given for the imported profile.";
+            return false;
+        }
+
+        SnapshotCurrentState();
+
+        var previousProfiles = Profiles
+            .Select(profile => new ModProfile
+            {
+                Name = profile.Name,
+                DisabledMods = new HashSet<string>(profile.DisabledMods, StringComparer.Ordinal)
+            })
+            .ToList();
+        var previousCustomGroups = new List<string>(CustomGroups);
+        var previousModGroups = new Dictionary<string, string>(ModGroups, StringComparer.Ordinal);
+        var previousAnnotations = ModAnnotations.ToDictionary(
+            pair => pair.Key,
+            pair => new ModAnnotation { Alias = pair.Value.Alias, Notes = pair.Value.Notes },
+            StringComparer.Ordinal);
+        int previousProfileIndex = CurrentProfileIndex;
+
+        try
+        {
+            foreach (string group in plan.NewGroups)
+            {
+                if (!CustomGroups.Contains(group, StringComparer.OrdinalIgnoreCase))
+                    CustomGroups.Add(group);
+            }
+
+            foreach ((string modId, string group) in plan.GroupAssignments)
+                ModGroups[modId] = group;
+
+            foreach (var change in plan.AnnotationChanges)
+            {
+                // INTEGRATOR ADAPTER: change.Tags has nowhere to go until ModAnnotation
+                // gains per-mod tags (tags-selection slice); the plan still carries it.
+                ModAnnotation annotation = GetModAnnotation(change.ModId);
+                if (change.Alias != null)
+                    annotation.Alias = change.Alias;
+                if (change.Notes != null)
+                    annotation.Notes = change.Notes;
+                if (string.IsNullOrEmpty(annotation.Alias) && string.IsNullOrEmpty(annotation.Notes))
+                    ModAnnotations.Remove(change.ModId);
+                else
+                    ModAnnotations[change.ModId] = annotation;
+            }
+
+            var profile = new ModProfile
+            {
+                Name = trimmedName,
+                DisabledMods = ToImportedDisabledMods(plan)
+            };
+            int insertIndex = Math.Min(previousProfileIndex + 1, Profiles.Count);
+            Profiles.Insert(insertIndex, profile);
+            CurrentProfileIndex = insertIndex;
+            newProfileIndex = insertIndex;
+
+            if (!SaveInMemoryState())
+                throw new InvalidOperationException(LastPersistenceError ?? "Failed to save the imported profile.");
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Profiles = previousProfiles;
+            CustomGroups = previousCustomGroups;
+            ModGroups = previousModGroups;
+            ModAnnotations = previousAnnotations;
+            CurrentProfileIndex = previousProfileIndex;
+            SaveInMemoryState();
+
+            error = LastPersistenceError ?? ex.Message;
+            newProfileIndex = -1;
+            ModLogger.Error($"Failed to import mod list:\n{ex}");
+            return false;
+        }
+    }
+
+    // INTEGRATOR ADAPTER: plan entries -> DisabledMods. Replace with the profile
+    // model's source-aware entries when it lands; missing mods stay kept by id
+    // (disabled ones land here, enabled workshop ones need the new model).
+    private static HashSet<string> ToImportedDisabledMods(ModListImportPlan plan)
+    {
+        return new HashSet<string>(
+            plan.ProfileEntries.Where(entry => !entry.Enabled).Select(entry => entry.ModId),
+            StringComparer.Ordinal);
+    }
+
     internal static bool TryReadLogViewerContent(out string title, out string content, out string logPath, out string? error)
     {
         return LogViewerService.TryReadLatestLog(

@@ -520,6 +520,196 @@ internal static class ModdingScreenDialogs
         popup.PopupCentered(new Vector2I(720, 500));
     }
 
+    // Paste a mod-list CSV: previews counts and changes live (capped input, so a huge
+    // paste cannot freeze the dialog), then creates a profile after the active one via
+    // ProfileManager.TryApplyModListImport. onImported gets the new profile's index;
+    // the caller applies it to the game list and refreshes the screen, as for a
+    // profile-dropdown switch. No subscribe/download: missing mods are only named.
+    public static void ShowImportModListDialog(NModdingScreen screen, Action<int> onImported)
+    {
+        var popup = new ConfirmationDialog
+        {
+            Title = T("IMPORT.TITLE", "Import Mod List"),
+            DialogText = string.Empty,
+            DialogHideOnOk = false
+        };
+        ModdingScreenVanillaStyle.ApplyDialogWindow(popup);
+
+        var installed = ModListExportInputCollector.Collect(ProfileManager.ConfigExtensions);
+        var assignedGroups = new Dictionary<string, string>(ProfileManager.ModGroups, StringComparer.Ordinal);
+        var customGroups = new List<string>(ProfileManager.CustomGroups);
+        var annotations = new Dictionary<string, ModAnnotation>(ProfileManager.ModAnnotations, StringComparer.Ordinal);
+        var existingNames = ProfileManager.Profiles.Select(profile => profile.Name).ToList();
+
+        var body = new VBoxContainer();
+        body.AddThemeConstantOverride("separation", 8);
+
+        var helpLabel = CreateReadableBodyLabel(
+            T("IMPORT.BODY", "Paste a mod list (CSV). A new profile is created after the active one and switched to: mods the list turns on or off change, mods it does not name keep their current state, and missing mods are kept by name. Blank group, alias, notes or tag values never clear existing ones unless you tick Replace below."),
+            18);
+        helpLabel.CustomMinimumSize = new Vector2(660, 0);
+        body.AddChild(helpLabel);
+
+        var nameInput = new LineEdit
+        {
+            Text = ModListExportBuilder.BuildImportProfileName(null, existingNames),
+            PlaceholderText = T("IMPORT.NAME_PLACEHOLDER", "Imported profile"),
+            MaxLength = ModListExportBuilder.MaxGroupLength,
+            CustomMinimumSize = new Vector2(660, 0)
+        };
+        ModdingScreenVanillaStyle.ApplyLineEdit(nameInput);
+        body.AddChild(nameInput);
+
+        var csvInput = new TextEdit
+        {
+            PlaceholderText = T("IMPORT.CSV_PLACEHOLDER", "Mod Id,Name,Version,Enabled,Group,Workshop Link,Alias,Notes"),
+            CustomMinimumSize = new Vector2(660, 170),
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
+        };
+        ModdingScreenVanillaStyle.ApplyTextEdit(csvInput);
+        body.AddChild(csvInput);
+
+        var statusLabel = CreateReadableBodyLabel(string.Empty, 18);
+        statusLabel.CustomMinimumSize = new Vector2(660, 0);
+        statusLabel.AddThemeColorOverride("font_color", new Color(1f, 0.5f, 0.44f, 1f));
+        statusLabel.Visible = false;
+        body.AddChild(statusLabel);
+
+        var replaceRow = new HBoxContainer();
+        replaceRow.AddThemeConstantOverride("separation", 8);
+        var groupToggle = CreateImportReplaceToggle(T("IMPORT.REPLACE_GROUP", "Replace groups"));
+        var aliasToggle = CreateImportReplaceToggle(T("IMPORT.REPLACE_ALIAS", "Replace aliases"));
+        var notesToggle = CreateImportReplaceToggle(T("IMPORT.REPLACE_NOTES", "Replace notes"));
+        var tagsToggle = CreateImportReplaceToggle(T("IMPORT.REPLACE_TAGS", "Replace tags"));
+        replaceRow.AddChild(groupToggle);
+        replaceRow.AddChild(aliasToggle);
+        replaceRow.AddChild(notesToggle);
+        replaceRow.AddChild(tagsToggle);
+        body.AddChild(replaceRow);
+
+        var preview = new RichTextLabel
+        {
+            BbcodeEnabled = true,
+            FitContent = false,
+            ScrollActive = true,
+            SelectionEnabled = false,
+            ContextMenuEnabled = false,
+            FocusMode = Control.FocusModeEnum.None,
+            CustomMinimumSize = new Vector2(660, 160),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
+        };
+        preview.AddThemeColorOverride("default_color", new Color(0.96f, 0.91f, 0.82f, 1f));
+        preview.AddThemeFontSizeOverride("normal_font_size", 18);
+        preview.AddThemeFontSizeOverride("bold_font_size", 18);
+        preview.AddThemeFontSizeOverride("italics_font_size", 18);
+        preview.AddThemeFontSizeOverride("bold_italics_font_size", 18);
+        body.AddChild(preview);
+
+        ModListImportPlan? currentPlan = null;
+
+        void SetStatus(string? text)
+        {
+            statusLabel.Text = text ?? string.Empty;
+            statusLabel.Visible = !string.IsNullOrEmpty(text);
+        }
+
+        void RefreshPreview()
+        {
+            string text = csvInput.Text ?? string.Empty;
+            if (text.Length > ModListExportBuilder.MaxImportTextLength)
+            {
+                currentPlan = null;
+                SetStatus(F("IMPORT.TOO_LONG", "The pasted text is over {0} characters. Paste a smaller list.", ModListExportBuilder.MaxImportTextLength));
+                preview.Text = string.Empty;
+                popup.GetOkButton().Disabled = true;
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                currentPlan = null;
+                SetStatus(null);
+                preview.Text = T("IMPORT.PREVIEW_EMPTY", "Paste a mod list above to preview it.");
+                popup.GetOkButton().Disabled = true;
+                return;
+            }
+
+            var result = ModListExportBuilder.ParseImport(text);
+            if (!result.Success)
+            {
+                currentPlan = null;
+                SetStatus(result.Error);
+                preview.Text = string.Empty;
+                popup.GetOkButton().Disabled = true;
+                return;
+            }
+
+            var replace = new ModListImportReplaceOptions
+            {
+                Group = groupToggle.ButtonPressed,
+                Alias = aliasToggle.ButtonPressed,
+                Notes = notesToggle.ButtonPressed,
+                Tags = tagsToggle.ButtonPressed
+            };
+            currentPlan = ModListExportBuilder.PlanImport(
+                result.Entries, installed, assignedGroups, customGroups, annotations,
+                ModdingScreenConstants.UnassignedGroup, replace);
+            SetStatus(result.Warnings.Count > 0
+                ? result.Warnings[0] + (result.Warnings.Count > 1 ? F("IMPORT.WARNINGS_MORE", " ({0} import notes)", result.Warnings.Count) : string.Empty)
+                : null);
+            string previewName = ModListExportBuilder.BuildImportProfileName(nameInput.Text, existingNames);
+            preview.Text = ModListExportBuilder.BuildImportPreviewText(currentPlan, previewName);
+            popup.GetOkButton().Disabled = false;
+        }
+
+        csvInput.TextChanged += RefreshPreview;
+        nameInput.TextChanged += _ => RefreshPreview();
+        groupToggle.Toggled += _ => RefreshPreview();
+        aliasToggle.Toggled += _ => RefreshPreview();
+        notesToggle.Toggled += _ => RefreshPreview();
+        tagsToggle.Toggled += _ => RefreshPreview();
+
+        popup.AddChild(CreateStyledDialogShell(body, 700));
+        ApplyReadableDialogButtons(popup, 20);
+        popup.Confirmed += () =>
+        {
+            RefreshPreview();
+            if (currentPlan == null)
+                return;
+
+            string name = ModListExportBuilder.BuildImportProfileName(nameInput.Text, existingNames);
+            if (ProfileManager.TryApplyModListImport(currentPlan, name, out int newProfileIndex, out string? error))
+            {
+                popup.Hide();
+                onImported(newProfileIndex);
+            }
+            else
+            {
+                SetStatus(string.IsNullOrWhiteSpace(error)
+                    ? T("IMPORT.APPLY_FAILED", "The import could not be saved. Your profiles were not changed.")
+                    : error);
+            }
+        };
+        screen.AddChild(popup);
+        popup.PopupCentered(new Vector2I(760, 620));
+        RefreshPreview();
+        csvInput.GrabFocus();
+    }
+
+    private static CheckButton CreateImportReplaceToggle(string text)
+    {
+        var toggle = new CheckButton
+        {
+            Text = text,
+            ButtonPressed = false,
+            TooltipText = T("IMPORT.REPLACE_TOOLTIP", "Unticked, the list only fills in values a mod has none of. Blank values never clear.")
+        };
+        ModdingScreenVanillaStyle.ApplyButton(toggle);
+        toggle.AddThemeFontSizeOverride("font_size", 18);
+        return toggle;
+    }
+
     public static void ShowCloudBackupDialog(NModdingScreen screen, string currentDirectory, Action<string> onConfirmed)
     {
         ShowTextInputDialog(
