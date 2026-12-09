@@ -2,11 +2,9 @@ using System;
 using System.Collections.Generic;
 #if !BMM_TESTS
 using Godot;
-#endif
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
 using BetterModMenu.Patches;
-#if !BMM_TESTS
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
