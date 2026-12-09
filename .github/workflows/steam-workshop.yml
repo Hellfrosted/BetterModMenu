@@ -74,8 +74,8 @@ jobs:
           if [[ "$ENTRY_COUNT" != "2" ]]; then
             echo "Expected exactly 2 files in $ZIP_NAME, found $ENTRY_COUNT"; exit 1
           fi
-          grep -vF " $ZIP_NAME" SHA256SUMS > unpacked/SHA256SUMS
-          (cd unpacked && sha256sum -c SHA256SUMS)
+          grep -vF " $ZIP_NAME" SHA256SUMS > SHA256SUMS.inner
+          (cd unpacked && sha256sum -c ../SHA256SUMS.inner)
           MOD_ID="$(jq -r .id unpacked/BetterModMenu.json)"
           if [[ "$MOD_ID" != "BetterModMenu" ]]; then
             echo "Unexpected mod id '$MOD_ID'"; exit 1
