@@ -40,6 +40,7 @@ internal static class ModdingScreenChromeOps
         EnsureScrollbarPersistenceSignals(screen, session);
         EnsureTopBar(session, onProfileSelected, onNewProfilePressed, onRenameProfilePressed, onDeleteProfilePressed);
         EnsureGroupBar(session, onPortableModeToggled, onManualBackupPressed, onLoadBackupPressed, onExportModListPressed, onViewLogsPressed, onStyleEditorPressed, onTutorialPressed, onCloudBackupPressed, onSearchChanged, onShowFilterChanged, onAddGroupRequested);
+        EnsureDependencyBanner(session);
     }
 
     public static void RefreshGroupsUI(
@@ -65,6 +66,8 @@ internal static class ModdingScreenChromeOps
 
         ApplySearchSelectionRule(screen, session, modRowContainer);
         UpdateSearchStatus(session);
+        if (session.DependencyBanner is { } banner && GodotObject.IsInstanceValid(banner.Bar))
+            ModdingScreenBars.RefreshDependencyBanner(banner);
         SyncModsScrollbar(screen, modRowContainer);
         UpdateLayout(screen, session);
         Callable.From(() =>
@@ -98,11 +101,12 @@ internal static class ModdingScreenChromeOps
 
             float groupBarHeight = GetGroupBarHeight(scrollContainer);
             float searchBarHeight = GetSearchBarHeight(scrollContainer);
+            float dependencyBannerHeight = GetDependencyBannerHeight(session);
             var topBarControls = session.TopBarControls is { } controls && GodotObject.IsInstanceValid(controls.Bar)
                 ? controls
                 : null;
             if (scrollContainer != null)
-                ReserveModListChromeSpace(session, scrollContainer, groupBarHeight, searchBarHeight);
+                ReserveModListChromeSpace(session, scrollContainer, groupBarHeight, searchBarHeight, dependencyBannerHeight);
 
             if (topBarControls != null && scrollContainer?.GetParent() is Control modsPanel)
                 MakeRoomAboveModsPanel(session, modsPanel, scrollContainer, topBarControls.Bar.GetCombinedMinimumSize().Y + ModdingScreenConstants.TopBarStackGap);
@@ -115,6 +119,9 @@ internal static class ModdingScreenChromeOps
                 LayoutGroupBar(session.GroupBarControls, scrollContainer, screenOffset, groupBarHeight);
                 LayoutSearchBar(session.GroupBarControls, scrollContainer, screenOffset, searchBarHeight);
             }
+
+            if (session.DependencyBanner is { } dependencyBanner && GodotObject.IsInstanceValid(dependencyBanner.Bar))
+                LayoutDependencyBanner(dependencyBanner, scrollContainer, screenOffset, searchBarHeight, dependencyBannerHeight);
 
             EnsureScrollbarPersistenceSignals(screen, session);
             KeepModsScrollbarVisible(screen);
@@ -499,7 +506,8 @@ internal static class ModdingScreenChromeOps
         ModdingScreenSession session,
         Control scrollContainer,
         float groupBarHeight,
-        float searchBarHeight)
+        float searchBarHeight,
+        float dependencyBannerHeight = 0f)
     {
         if (!session.OriginalModsScrollPosition.HasValue)
             session.OriginalModsScrollPosition = scrollContainer.Position;
@@ -510,7 +518,8 @@ internal static class ModdingScreenChromeOps
         Vector2 originalPosition = session.OriginalModsScrollPosition.Value;
         Vector2 originalSize = session.OriginalModsScrollSize.Value;
         float reservedTopHeight = groupBarHeight + ModdingScreenConstants.GroupBarListGap;
-        float reservedBottomHeight = searchBarHeight + ModdingScreenConstants.SearchBarListGap;
+        float reservedBottomHeight = searchBarHeight + ModdingScreenConstants.SearchBarListGap +
+            (dependencyBannerHeight > 0f ? dependencyBannerHeight + ModdingScreenConstants.SearchBarListGap : 0f);
         scrollContainer.Position = new Vector2(originalPosition.X, originalPosition.Y + reservedTopHeight);
         scrollContainer.Size = new Vector2(originalSize.X, Math.Max(120f, originalSize.Y - reservedTopHeight - reservedBottomHeight));
     }
@@ -559,6 +568,56 @@ internal static class ModdingScreenChromeOps
 
         searchBar.Position = new Vector2(x, y);
         searchBar.Size = new Vector2(width, searchBarHeight);
+    }
+
+    private static float GetDependencyBannerHeight(ModdingScreenSession session)
+    {
+        return session.DependencyBanner is { } banner &&
+            GodotObject.IsInstanceValid(banner.Bar) &&
+            banner.Bar.Visible
+            ? banner.Bar.GetCombinedMinimumSize().Y
+            : 0f;
+    }
+
+    private static void EnsureDependencyBanner(ModdingScreenSession session)
+    {
+        if (session.ChromeRoot == null)
+            return;
+        if (session.DependencyBanner is { } existing &&
+            GodotObject.IsInstanceValid(existing.Bar) &&
+            existing.Bar.GetParent() == session.ChromeRoot)
+            return;
+
+        var banner = ModdingScreenBars.CreateDependencyBanner();
+        session.DependencyBanner = banner;
+        session.ChromeRoot.AddChild(banner.Bar);
+    }
+
+    private static void LayoutDependencyBanner(
+        DependencyBannerControls controls,
+        Control? scrollContainer,
+        Vector2 screenOffset,
+        float searchBarHeight,
+        float dependencyBannerHeight)
+    {
+        var banner = controls.Bar;
+        float x = ModdingScreenConstants.GroupBarFallbackX;
+        float y = ModdingScreenConstants.GroupBarFallbackY;
+        float width = ModdingScreenConstants.GroupBarFallbackWidth;
+
+        if (scrollContainer != null)
+        {
+            x = scrollContainer.GlobalPosition.X - screenOffset.X;
+            y = scrollContainer.GlobalPosition.Y - screenOffset.Y +
+                scrollContainer.Size.Y +
+                ModdingScreenConstants.SearchBarListGap +
+                searchBarHeight +
+                ModdingScreenConstants.SearchBarListGap;
+            width = scrollContainer.Size.X;
+        }
+
+        banner.Position = new Vector2(x, y);
+        banner.Size = new Vector2(width, dependencyBannerHeight);
     }
 
 }

@@ -5,21 +5,18 @@ public sealed class CloudBackupSettings
     public bool Enabled { get; set; }
     public string Directory { get; set; } = string.Empty;
     public bool MirrorProfileBackups { get; set; } = true;
-    public bool MirrorModSettingsBackups { get; set; } = true;
     public bool MirrorModListExports { get; set; } = true;
 }
 
 internal enum CloudBackupKind
 {
     ProfileSettings,
-    ModSettings,
     ModList
 }
 
 internal static class CloudBackupService
 {
     public const string ProfileSettingsCategory = "profile-settings";
-    public const string ModSettingsCategory = "mod-settings";
     public const string ModListCategory = "mod-lists";
 
     public static bool ShouldMirror(CloudBackupSettings settings, CloudBackupKind kind)
@@ -30,7 +27,6 @@ internal static class CloudBackupService
         return kind switch
         {
             CloudBackupKind.ProfileSettings => settings.MirrorProfileBackups,
-            CloudBackupKind.ModSettings => settings.MirrorModSettingsBackups,
             CloudBackupKind.ModList => settings.MirrorModListExports,
             _ => false
         };
@@ -75,7 +71,6 @@ internal static class CloudBackupService
         return kind switch
         {
             CloudBackupKind.ProfileSettings => ProfileSettingsCategory,
-            CloudBackupKind.ModSettings => ModSettingsCategory,
             CloudBackupKind.ModList => ModListCategory,
             _ => "other"
         };

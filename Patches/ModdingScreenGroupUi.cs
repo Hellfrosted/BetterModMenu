@@ -153,6 +153,11 @@ internal static class ModdingScreenGroupUi
                 ModAnnotation annotation = ProfileManager.GetModAnnotation(modId);
                 hash = hash * 31 + (annotation.Alias?.GetHashCode() ?? 0);
                 hash = hash * 31 + (annotation.Notes?.GetHashCode() ?? 0);
+                if (annotation.Tags != null)
+                {
+                    foreach (string userTag in annotation.Tags)
+                        hash = hash * 31 + (userTag?.GetHashCode() ?? 0);
+                }
 
                 foreach (string tag in ProfileManager.GetWorkshopTags(modId))
                     hash = hash * 31 + (tag?.GetHashCode() ?? 0);
@@ -189,7 +194,7 @@ internal static class ModdingScreenGroupUi
             Enabled = IsRowEnabled(row),
             WorkshopId = workshopId,
             WorkshopUrl = workshopUrl,
-            Tags = ProfileManager.GetWorkshopTags(modId).ToArray(),
+            Tags = ProfileManager.GetWorkshopTags(modId).Concat(annotation.Tags ?? Enumerable.Empty<string>()).ToArray(),
             AffectsGameplay = ProfileManager.ModGameplayImpactCache.TryGetValue(modId, out bool affectsGameplay) && affectsGameplay,
             IsLibrary = isLibrary,
             IsUncategorized = assignedGroup == ModdingScreenConstants.UnassignedGroup

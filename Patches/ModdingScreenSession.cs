@@ -116,6 +116,7 @@ internal sealed class ModdingScreenSession
 
         return -1;
     }
+    public DependencyBannerControls? DependencyBanner { get; set; }
     public TopBarControls? TopBarControls { get; set; }
     public int TickboxSuppressionDepth { get; set; }
     public Action? WorkshopTagsChanged { get; set; }
@@ -141,6 +142,7 @@ internal sealed class ModdingScreenSession
         PinKey = null;
         SelectedModId = string.Empty;
         ClearSelection();
+        DependencyBanner = null;
         TopBarControls = null;
         TickboxSuppressionDepth = 0;
         WorkshopTagsChanged = null;

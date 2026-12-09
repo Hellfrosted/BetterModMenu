@@ -10,7 +10,6 @@ internal static class CloudBackupSettingsRules
             Enabled = !string.IsNullOrWhiteSpace(trimmedDirectory),
             Directory = trimmedDirectory,
             MirrorProfileBackups = current.MirrorProfileBackups,
-            MirrorModSettingsBackups = current.MirrorModSettingsBackups,
             MirrorModListExports = current.MirrorModListExports
         };
     }

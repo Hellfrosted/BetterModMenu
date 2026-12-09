@@ -227,6 +227,7 @@ internal static class ModdingScreenListOps
 
             if (!SaveChecked())
                 throw new InvalidOperationException("Failed to save settings.");
+            ProfileManager.SnapshotIntoProfile(ProfileManager.CurrentProfile);
             if (!ProfileManager.SaveInMemoryState())
                 throw new InvalidOperationException(ProfileManager.LastPersistenceError ?? "Failed to save profiles.");
         }
@@ -255,6 +256,7 @@ internal static class ModdingScreenListOps
         var profile = ProfileManager.CurrentProfile;
         profile.DisabledMods.Clear();
         profile.DisabledMods.UnionWith(originalDisabled);
+        ProfileManager.SnapshotIntoProfile(profile);
 
         try
         {
@@ -456,6 +458,9 @@ internal static class ModdingScreenListOps
             }
         }
 
+        if (changed)
+            ProfileManager.SnapshotIntoProfile(profile);
+
         return changed;
     }
 
@@ -555,6 +560,7 @@ internal static class ModdingScreenListOps
         bool saved;
         try
         {
+            ProfileManager.SnapshotIntoProfile(profile);
             SaveManager.Instance?.SaveSettings();
             saved = ProfileManager.SaveInMemoryState();
         }
@@ -598,6 +604,8 @@ internal static class ModdingScreenListOps
             if (session != null && session.TickboxSuppressionDepth > 0)
                 session.TickboxSuppressionDepth--;
         }
+
+        ProfileManager.SnapshotIntoProfile(profile);
 
         try { SaveManager.Instance?.SaveSettings(); }
         catch (Exception ex) { ProfileManager.ModLogger.Error($"Failed to restore mod settings after bulk toggle rollback:\n{ex}"); }

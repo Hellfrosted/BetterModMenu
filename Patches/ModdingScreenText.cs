@@ -48,7 +48,6 @@ internal static class ModdingScreenText
             ProfileSaveStorage.ErrorBackupFileNotFound => Get(BmmText.BackupErrorFileMissing, error),
             ProfileSaveStorage.ErrorBackupFileNoProfiles => Get(BmmText.BackupErrorNoProfiles, error),
             ProfileSaveStorage.ErrorNoWritableConfigPath => Get(BmmText.ErrorNoWritableConfigPath, error),
-            ModSettingsBackupService.ErrorNoBackupDirectory => Get(BmmText.ErrorNoBackupDirectory, error),
             ModListExportBuilder.ErrorNoExportDirectory => Get(BmmText.ErrorNoExportDirectory, error),
             ProfileManager.ErrorRestoredProfileSaveCouldNotBeWritten => Get(BmmText.ErrorRestoredProfileSaveWriteFailed, error),
             _ => error

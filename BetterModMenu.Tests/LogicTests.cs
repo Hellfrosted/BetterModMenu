@@ -1049,55 +1049,6 @@ public class LogicTests
     }
 
     [TestMethod]
-    public void TryPruneAutomaticModSettingsBackups_KeepsNewestTwelveAndPreservesOtherFiles()
-    {
-        string tempDirectory = CreateTempDirectory();
-        try
-        {
-            var mods = new[] { new InstalledModExportInput { ModId = "Example.Mod", Enabled = true } };
-            var automaticBackups = new List<string>();
-
-            for (int i = 0; i < 14; i++)
-            {
-                var timestamp = new DateTimeOffset(2026, 6, 1, 0, i, 0, TimeSpan.Zero);
-                var reason = i % 2 == 0 ? ProfileBackupReason.RunStart : ProfileBackupReason.Resume;
-                Assert.IsTrue(ModSettingsBackupService.TryWriteSnapshot(tempDirectory, mods, reason, timestamp, out string backupPath, out string? backupError), backupError);
-                File.SetLastWriteTimeUtc(backupPath, timestamp.UtcDateTime);
-                automaticBackups.Add(backupPath);
-            }
-
-            var manualBackups = new List<string>();
-            var manualTimestamp = new DateTimeOffset(2026, 6, 2, 0, 0, 0, TimeSpan.Zero);
-            for (int i = 0; i < 14; i++)
-            {
-                Assert.IsTrue(ModSettingsBackupService.TryWriteSnapshot(tempDirectory, mods, ProfileBackupReason.Manual, manualTimestamp, out string manualBackup, out string? manualError), manualError);
-                manualBackups.Add(manualBackup);
-            }
-            string unknownBackup = Path.Combine(tempDirectory, "mod_settings.not-a-timestamp.runstart.json");
-            string unrelatedBackup = Path.Combine(tempDirectory, "other_settings.20260602-020000.runstart.json");
-            string profileBackup = Path.Combine(tempDirectory, "mod_profiles.20260602-030000.runstart.json5");
-            File.WriteAllText(unknownBackup, "[]");
-            File.WriteAllText(unrelatedBackup, "[]");
-            File.WriteAllText(profileBackup, "{}");
-
-            bool pruned = ModSettingsBackupService.TryPruneAutomaticBackups(tempDirectory, 12, out string? error);
-
-            Assert.IsTrue(pruned, error);
-            Assert.IsFalse(File.Exists(automaticBackups[0]));
-            Assert.IsFalse(File.Exists(automaticBackups[1]));
-            Assert.IsTrue(automaticBackups.Skip(2).All(File.Exists));
-            Assert.IsTrue(manualBackups.All(File.Exists));
-            Assert.IsTrue(File.Exists(unknownBackup));
-            Assert.IsTrue(File.Exists(unrelatedBackup));
-            Assert.IsTrue(File.Exists(profileBackup));
-        }
-        finally
-        {
-            Directory.Delete(tempDirectory, true);
-        }
-    }
-
-    [TestMethod]
     public void BackupSelectionPages_BoundEachDropdownPageAndReachEveryBackup()
     {
         BackupSelectionPage firstPage = ModdingScreenDialogRules.GetBackupSelectionPage(25, 0, 12);
@@ -1235,70 +1186,6 @@ public class LogicTests
             Assert.IsTrue(wrote, error);
             Assert.AreEqual(Path.Combine(tempDirectory, "mod_list.20260605-220000-2.csv"), exportPath);
             Assert.IsTrue(File.ReadAllText(exportPath).StartsWith("Mod Id,Name,Version,Enabled,Group,Workshop Link", StringComparison.Ordinal));
-        }
-        finally
-        {
-            Directory.Delete(tempDirectory, true);
-        }
-    }
-
-    [TestMethod]
-    public void TryWriteSnapshot_WritesUniqueTimestampedModSettingsBackup()
-    {
-        string tempDirectory = CreateTempDirectory();
-        try
-        {
-            var timestamp = new DateTimeOffset(2026, 6, 5, 23, 0, 0, TimeSpan.Zero);
-            File.WriteAllText(Path.Combine(tempDirectory, "mod_settings.20260605-230000.manual.json"), "existing");
-
-            bool wrote = ModSettingsBackupService.TryWriteSnapshot(
-                tempDirectory,
-                new[]
-                {
-                    new InstalledModExportInput { ModId = "Example.B", Enabled = false },
-                    new InstalledModExportInput
-                    {
-                        ModId = "Example.A",
-                        Enabled = true,
-                        WorkshopUrl = "https://steamcommunity.com/sharedfiles/filedetails/?id=123456789"
-                    }
-                },
-                ProfileBackupReason.Manual,
-                timestamp,
-                out string backupPath,
-                out string? error);
-
-            Assert.IsTrue(wrote, error);
-            Assert.AreEqual(Path.Combine(tempDirectory, "mod_settings.20260605-230000.manual-2.json"), backupPath);
-            string content = File.ReadAllText(backupPath);
-            Assert.IsTrue(content.IndexOf("Example.A", StringComparison.Ordinal) < content.IndexOf("Example.B", StringComparison.Ordinal));
-            Assert.IsTrue(content.Contains("\"Enabled\": true", StringComparison.Ordinal));
-            Assert.IsTrue(content.Contains("\"Enabled\": false", StringComparison.Ordinal));
-            StringAssert.Contains(content, "https://steamcommunity.com/sharedfiles/filedetails/?id=123456789");
-        }
-        finally
-        {
-            Directory.Delete(tempDirectory, true);
-        }
-    }
-
-    [TestMethod]
-    public void TryWriteSnapshot_ReturnsFalseWithoutErrorWhenNoModSettingsExist()
-    {
-        string tempDirectory = CreateTempDirectory();
-        try
-        {
-            bool wrote = ModSettingsBackupService.TryWriteSnapshot(
-                tempDirectory,
-                Array.Empty<InstalledModExportInput>(),
-                ProfileBackupReason.Manual,
-                DateTimeOffset.UnixEpoch,
-                out string backupPath,
-                out string? error);
-
-            Assert.IsFalse(wrote);
-            Assert.AreEqual(string.Empty, backupPath);
-            Assert.IsNull(error);
         }
         finally
         {
@@ -2367,12 +2254,10 @@ public class LogicTests
             Enabled = true,
             Directory = @"C:\Cloud\BetterModMenu",
             MirrorProfileBackups = true,
-            MirrorModSettingsBackups = true,
             MirrorModListExports = false
         };
 
         Assert.IsTrue(CloudBackupService.ShouldMirror(settings, CloudBackupKind.ProfileSettings));
-        Assert.IsTrue(CloudBackupService.ShouldMirror(settings, CloudBackupKind.ModSettings));
         Assert.IsFalse(CloudBackupService.ShouldMirror(settings, CloudBackupKind.ModList));
 
         settings.Directory = "";
@@ -2388,7 +2273,6 @@ public class LogicTests
             Enabled = false,
             Directory = "",
             MirrorProfileBackups = false,
-            MirrorModSettingsBackups = true,
             MirrorModListExports = false
         };
 
@@ -2397,7 +2281,6 @@ public class LogicTests
         Assert.IsTrue(updated.Enabled);
         Assert.AreEqual("C:\\Users\\you\\OneDrive\\BetterModMenu", updated.Directory);
         Assert.IsFalse(updated.MirrorProfileBackups);
-        Assert.IsTrue(updated.MirrorModSettingsBackups);
         Assert.IsFalse(updated.MirrorModListExports);
     }
 

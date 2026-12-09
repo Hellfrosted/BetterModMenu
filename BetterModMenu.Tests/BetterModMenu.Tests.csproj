@@ -35,7 +35,6 @@
     <Compile Include="..\Data\ModListExportBuilder.cs" Link="Data\ModListExportBuilder.cs" />
     <Compile Include="..\Data\ModSearchRules.cs" Link="Data\ModSearchRules.cs" />
     <Compile Include="..\Data\ModConfigProviderRules.cs" Link="Data\ModConfigProviderRules.cs" />
-    <Compile Include="..\Data\ModSettingsBackupService.cs" Link="Data\ModSettingsBackupService.cs" />
     <Compile Include="..\Data\ProfileModels.cs" Link="Data\ProfileModels.cs" />
     <Compile Include="..\Data\ProfileBackupService.cs" Link="Data\ProfileBackupService.cs" />
     <Compile Include="..\Data\ProfileSaveStorage.cs" Link="Data\ProfileSaveStorage.cs" />
