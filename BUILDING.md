@@ -3,8 +3,8 @@
 Everything needed to build, package, release, and publish this mod:
 local development, portable/CI builds, reproducible releases, and the
 Steam Workshop pipeline. Player-facing documentation lives in
-[README.md](README.md); agent working rules live in
-[AGENTS.md](AGENTS.md) and [docs/agents/](docs/agents/).
+[README.md](README.md); agent working rules are kept locally and are
+not tracked in git.
 
 Thanks to [Downfall](https://github.com/lamali292/Downfall) and [IntoTheSpireverse](https://github.com/Shadowfall-Team/IntoTheSpireverse) for the CI/Steam Workshop release flow this project's pipeline is based on, and to MegaCrit for making a great game.
 
@@ -165,4 +165,5 @@ dotnet build BetterModMenu.csproj -t:UploadSteamWorkshop `
   handoff to `ModUploader.exe` is not verified.
 
 Local paths for this workstation (game install, ModUploader location,
-workshop item ID) are listed in [AGENTS.md](AGENTS.md#local-release-paths).
+workshop item ID) are kept in the local agent guide, which is not
+tracked in git.

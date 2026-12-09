@@ -40,6 +40,12 @@ TestResults/
 sts2.dll
 decompiled/
 
+# Agent working docs: kept locally, not tracked in git
+AGENTS.md
+.agents/
+docs/agents/
+BOLD-PLAN.md
+
 .sync.local.yml
 
 # Ignore built mod outputs in the root folder
