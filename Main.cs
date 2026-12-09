@@ -8,6 +8,7 @@ using BetterModMenu.Patches;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using Logger = MegaCrit.Sts2.Core.Logging.Logger;
 #endif
 
 namespace BetterModMenu;
@@ -128,7 +129,7 @@ internal static class GameRelauncher
             var position = DisplayServer.WindowGetPosition();
             var args = RelaunchArgsBuilder.Build(
                 OS.GetCmdlineArgs(),
-                Environment.GetCommandLineArgs(),
+                System.Environment.GetCommandLineArgs(),
                 MapWindowMode(DisplayServer.WindowGetMode()),
                 size.X,
                 size.Y,

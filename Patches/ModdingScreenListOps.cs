@@ -500,7 +500,7 @@ internal static class ModdingScreenListOps
         foreach (string modId in wanted)
         {
             rowsById.TryGetValue(modId, out var row);
-            NTicketbox? tickbox = row == null ? null : row.GetNodeOrNull<NTicketbox>(ModdingScreenConstants.TickboxPath);
+            NTickbox? tickbox = row == null ? null : row.GetNodeOrNull<NTickbox>(ModdingScreenConstants.TickboxPath);
             bool wasTicked = false;
             if (tickbox != null)
             {
@@ -540,7 +540,7 @@ internal static class ModdingScreenListOps
                 if (!rowsById.TryGetValue(entry.ModId, out var row))
                     continue;
 
-                var tickbox = row.GetNodeOrNull<NTicketbox>(ModdingScreenConstants.TickboxPath);
+                var tickbox = row.GetNodeOrNull<NTickbox>(ModdingScreenConstants.TickboxPath);
                 if (tickbox == null)
                     continue;
 
@@ -591,7 +591,7 @@ internal static class ModdingScreenListOps
                 if (!rowsById.TryGetValue(entry.ModId, out var row))
                     continue;
 
-                var tickbox = row.GetNodeOrNull<NTicketbox>(ModdingScreenConstants.TickboxPath);
+                var tickbox = row.GetNodeOrNull<NTickbox>(ModdingScreenConstants.TickboxPath);
                 if (tickbox == null)
                     continue;
 
