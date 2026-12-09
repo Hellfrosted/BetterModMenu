@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using BetterModMenu.Data;
 using Godot;
 
@@ -126,8 +128,28 @@ internal sealed class GroupBarControls(
     }
 }
 
+internal sealed class DependencyBannerControls(
+    HBoxContainer bar,
+    Label messageLabel,
+    Button fixNowButton,
+    Button enableRequiredButton)
+{
+    public HBoxContainer Bar { get; } = bar;
+    public Label MessageLabel { get; } = messageLabel;
+    public Button FixNowButton { get; } = fixNowButton;
+    public Button EnableRequiredButton { get; } = enableRequiredButton;
+
+    internal int UnmetCount { get; set; }
+    internal int FailedToLoadCount { get; set; }
+    internal int NeededOffCount { get; set; }
+    internal int OrderViolationCount { get; set; }
+    internal string ProblemDetail { get; set; } = string.Empty;
+}
+
 internal static class ModdingScreenBars
 {
+    private const int MaxDependencyTooltipLines = 20;
+
     public static TopBarControls CreateTopBar(
         Action<long> onProfileSelected,
         Action onNewProfilePressed,
@@ -334,5 +356,261 @@ internal static class ModdingScreenBars
         primaryRow.AddChild(newGroupBtn);
 
         return new GroupBarControls(groupBar, searchBar, primaryRow, secondaryRow, portableToggle, backupButton, loadBackupButton, exportButton, logsButton, styleButton, tutorialButton, cloudButton, searchInput, searchResultLabel, groupLabel, newGroupInput, newGroupBtn, flexibleSpacer);
+    }
+
+    // One banner for unmet dependencies and failed loads. Hidden until RefreshDependencyBanner
+    // shows it, so adding it to the chrome tree changes nothing until problems exist. With no
+    // callbacks the buttons run the default ListOps actions (Fix now asks first).
+    public static DependencyBannerControls CreateDependencyBanner(
+        Action? onFixNowPressed = null,
+        Action? onEnableRequiredPressed = null)
+    {
+        var bar = new HBoxContainer
+        {
+            Name = "BetterModMenuDependencyBanner",
+            Visible = false
+        };
+        bar.AddThemeConstantOverride("separation", 8);
+
+        var messageLabel = new Label
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        ModdingScreenVanillaStyle.ApplyLabel(messageLabel);
+        bar.AddChild(messageLabel);
+
+        var fixNowButton = new Button
+        {
+            Text = ModdingScreenText.Get("DEPENDENCY.FIX_NOW", "Fix now"),
+            TooltipText = ModdingScreenText.Get("DEPENDENCY.FIX_NOW_TOOLTIP", "Turn on required mods and fix the saved load order.")
+        };
+        fixNowButton.AccessibilityName = fixNowButton.TooltipText;
+        ModdingScreenVanillaStyle.ApplyButton(fixNowButton);
+        bar.AddChild(fixNowButton);
+
+        var enableRequiredButton = new Button
+        {
+            Text = ModdingScreenText.Get("DEPENDENCY.ENABLE_REQUIRED", "Enable required mods"),
+            TooltipText = ModdingScreenText.Get("DEPENDENCY.ENABLE_REQUIRED_TOOLTIP", "Turn on the mods that loaded mods need.")
+        };
+        enableRequiredButton.AccessibilityName = enableRequiredButton.TooltipText;
+        ModdingScreenVanillaStyle.ApplyButton(enableRequiredButton);
+        bar.AddChild(enableRequiredButton);
+
+        DependencyBannerControls? controls = null;
+        fixNowButton.Pressed += () =>
+        {
+            if (onFixNowPressed != null)
+                onFixNowPressed();
+            else if (controls != null)
+                OnFixNowPressed(controls, fixNowButton);
+        };
+        enableRequiredButton.Pressed += () =>
+        {
+            if (onEnableRequiredPressed != null)
+                onEnableRequiredPressed();
+            else if (controls != null)
+                OnEnableRequiredPressed(controls, enableRequiredButton);
+        };
+
+        controls = new DependencyBannerControls(bar, messageLabel, fixNowButton, enableRequiredButton);
+        return controls;
+    }
+
+    // Recomputes the current dependency state and shows or hides the banner. Fail-soft:
+    // any error hides the banner and keeps the vanilla page usable.
+    public static void RefreshDependencyBanner(DependencyBannerControls controls)
+    {
+        try
+        {
+            if (!GodotObject.IsInstanceValid(controls.Bar) ||
+                !GodotObject.IsInstanceValid(controls.MessageLabel) ||
+                !GodotObject.IsInstanceValid(controls.FixNowButton) ||
+                !GodotObject.IsInstanceValid(controls.EnableRequiredButton))
+            {
+                return;
+            }
+
+            var evaluation = ModdingScreenListOps.EvaluateCurrentDependencies();
+            var failedModIds = ModdingScreenListOps.GetFailedToLoadModIds();
+            ApplyDependencyBanner(controls, evaluation, failedModIds);
+        }
+        catch (Exception ex)
+        {
+            ProfileManager.ModLogger.Error($"Failed to refresh the dependency banner:\n{ex}");
+            try
+            {
+                if (GodotObject.IsInstanceValid(controls.Bar))
+                    controls.Bar.Visible = false;
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private static void ApplyDependencyBanner(
+        DependencyBannerControls controls,
+        ModDependencyEvaluation evaluation,
+        IReadOnlyList<string> failedModIds)
+    {
+        controls.UnmetCount = evaluation.UnmetCount;
+        controls.FailedToLoadCount = failedModIds.Count;
+        controls.NeededOffCount = evaluation.NeededOff.Count;
+        controls.OrderViolationCount = evaluation.OrderViolations.Count;
+        controls.ProblemDetail = BuildProblemTooltip(evaluation, failedModIds);
+
+        var parts = new List<string>();
+        if (evaluation.UnmetCount > 0)
+        {
+            parts.Add(ModdingScreenText.Format(
+                "DEPENDENCY.BANNER_UNMET_FORMAT",
+                "{0} mod(s) have unmet dependencies",
+                evaluation.UnmetCount));
+        }
+
+        if (failedModIds.Count > 0)
+        {
+            parts.Add(ModdingScreenText.Format(
+                "DEPENDENCY.BANNER_FAILED_FORMAT",
+                "{0} mod(s) failed to load",
+                failedModIds.Count));
+        }
+
+        controls.MessageLabel.Text = string.Join("; ", parts);
+        controls.MessageLabel.TooltipText = controls.ProblemDetail;
+        controls.Bar.TooltipText = controls.ProblemDetail;
+
+        bool canEnableRequired = evaluation.NeededOff.Count > 0;
+        bool canFixNow = canEnableRequired || evaluation.OrderViolations.Count > 0;
+        controls.EnableRequiredButton.Visible = canEnableRequired;
+        controls.EnableRequiredButton.Disabled = !canEnableRequired;
+        controls.FixNowButton.Visible = canFixNow;
+        controls.FixNowButton.Disabled = !canFixNow;
+
+        controls.Bar.Visible = evaluation.UnmetCount > 0 || failedModIds.Count > 0;
+    }
+
+    private static string BuildProblemTooltip(ModDependencyEvaluation evaluation, IReadOnlyList<string> failedModIds)
+    {
+        var lines = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var check in evaluation.Checks)
+        {
+            if (check.Problem == ModDependencyProblem.None)
+                continue;
+
+            string word = check.Problem switch
+            {
+                ModDependencyProblem.Missing => "missing",
+                ModDependencyProblem.Off => "off",
+                ModDependencyProblem.Old => "too old",
+                ModDependencyProblem.LoadsBefore => "loads before",
+                _ => "unknown"
+            };
+            string line = ModdingScreenText.Format(
+                "DEPENDENCY.TOOLTIP_LINE_FORMAT",
+                "{0} needs {1} ({2})",
+                check.Mod.Id,
+                check.DependencyId,
+                word);
+            if (seen.Add(line))
+                lines.Add(line);
+        }
+
+        var shown = lines.Take(MaxDependencyTooltipLines).ToList();
+        if (lines.Count > MaxDependencyTooltipLines)
+        {
+            shown.Add(ModdingScreenText.Format(
+                "DEPENDENCY.TOOLTIP_MORE_FORMAT",
+                "+{0} more",
+                lines.Count - MaxDependencyTooltipLines));
+        }
+
+        if (failedModIds.Count > 0)
+        {
+            shown.Add(ModdingScreenText.Format(
+                "DEPENDENCY.TOOLTIP_FAILED_FORMAT",
+                "Failed to load: {0}",
+                string.Join(", ", failedModIds.Take(MaxDependencyTooltipLines))));
+        }
+
+        return string.Join("\n", shown);
+    }
+
+    private static void OnFixNowPressed(DependencyBannerControls controls, Button button)
+    {
+        var screen = ModdingScreenNodeOps.FindOwningScreen(button);
+        if (screen == null || !ModdingScreenContext.IsCurrentScreen(screen))
+            return;
+
+        ModDependencyEvaluation evaluation;
+        try
+        {
+            evaluation = ModdingScreenListOps.EvaluateCurrentDependencies();
+        }
+        catch (Exception ex)
+        {
+            ProfileManager.ModLogger.Error($"Failed to check dependencies before fixing them:\n{ex}");
+            return;
+        }
+
+        if (evaluation.NeededOff.Count == 0 && evaluation.OrderViolations.Count == 0)
+        {
+            RefreshDependencyBanner(controls);
+            return;
+        }
+
+        string message = ModdingScreenText.Format(
+            "DEPENDENCY.FIX_CONFIRM_FORMAT",
+            "Turn on {0} required mod(s) and fix the saved load order for {1} mod(s) with unmet dependencies? Missing or too-old dependencies cannot be fixed here.",
+            evaluation.NeededOff.Count,
+            evaluation.UnmetCount);
+        ModdingScreenDialogs.ShowConfirmDialog(
+            screen,
+            ModdingScreenText.Get("DEPENDENCY.FIX_CONFIRM_TITLE", "Fix dependencies?"),
+            message,
+            () =>
+            {
+                if (!ModdingScreenContext.IsCurrentScreen(screen))
+                    return;
+
+                try
+                {
+                    var modRowContainer = ModdingScreenNodeOps.GetModRowContainer(screen);
+                    if (ModdingScreenListOps.TryFixNow(modRowContainer))
+                    {
+                        NModdingScreenPatch.RefreshGroupsUI();
+                        RefreshDependencyBanner(controls);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ProfileManager.ModLogger.Error($"Failed to fix dependencies:\n{ex}");
+                }
+            });
+    }
+
+    private static void OnEnableRequiredPressed(DependencyBannerControls controls, Button button)
+    {
+        var screen = ModdingScreenNodeOps.FindOwningScreen(button);
+        if (screen == null || !ModdingScreenContext.IsCurrentScreen(screen))
+            return;
+
+        try
+        {
+            var modRowContainer = ModdingScreenNodeOps.GetModRowContainer(screen);
+            if (ModdingScreenListOps.TryEnableRequiredMods(modRowContainer))
+            {
+                NModdingScreenPatch.RefreshGroupsUI();
+                RefreshDependencyBanner(controls);
+            }
+        }
+        catch (Exception ex)
+        {
+            ProfileManager.ModLogger.Error($"Failed to enable required mods:\n{ex}");
+        }
     }
 }

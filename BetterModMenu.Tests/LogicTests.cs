@@ -2537,4 +2537,290 @@ public class LogicTests
         CollectionAssert.AreEqual(expected.ModFormats.ToList(), actual.ModFormats.ToList());
     }
 
+    // Dependency engine (ModDependencyRules) and manifest min-version retention.
+
+    [TestMethod]
+    public void DependencyCheck_ClassifiesMissingOffOldAndLoadsBefore()
+    {
+        var entries = new[]
+        {
+            DependencyEntry("Good", true, "1.2.3", 0),
+            DependencyEntry("Old", true, "1.0.0", 1),
+            DependencyEntry("Main", true, "1.0.0", 2,
+                ("Good", "1.0.0"), ("Missing", null), ("OffMod", null), ("Old", "2.0.0"), ("Late", null)),
+            DependencyEntry("OffMod", false, "1.0.0", 3),
+            DependencyEntry("Late", true, "1.0.0", 4)
+        };
+
+        var evaluation = ModDependencyRules.Evaluate(entries);
+
+        Assert.AreEqual(ModDependencyProblem.None, DependencyProblemFor(evaluation, "Main", "Good"));
+        Assert.AreEqual(ModDependencyProblem.Missing, DependencyProblemFor(evaluation, "Main", "Missing"));
+        Assert.AreEqual(ModDependencyProblem.Off, DependencyProblemFor(evaluation, "Main", "OffMod"));
+        Assert.AreEqual(ModDependencyProblem.Old, DependencyProblemFor(evaluation, "Main", "Old"));
+        Assert.AreEqual(ModDependencyProblem.LoadsBefore, DependencyProblemFor(evaluation, "Main", "Late"));
+        CollectionAssert.AreEqual(new[] { "Good", "Old", "Main", "Late" }, evaluation.Loaded.Select(entry => entry.Id).ToList());
+        CollectionAssert.AreEqual(new[] { "OffMod" }, evaluation.NeededOff.Select(entry => entry.Id).ToList());
+        Assert.AreEqual(1, evaluation.UnmetCount);
+        Assert.AreEqual(1, evaluation.OrderViolations.Count);
+        Assert.AreEqual("Main", evaluation.OrderViolations[0].Mod.Id);
+        Assert.AreEqual("Late", evaluation.OrderViolations[0].Dependency.Id);
+    }
+
+    [TestMethod]
+    public void DependencyCheck_UnreadableVersionsCountAsOld()
+    {
+        var cases = new (string Version, string? MinVersion, ModDependencyProblem Expected)[]
+        {
+            ("abc", "1.0.0", ModDependencyProblem.Old),
+            ("", "1.0.0", ModDependencyProblem.Old),
+            ("1.2", "1.0.0", ModDependencyProblem.Old),
+            ("9.9.9", "abc", ModDependencyProblem.Old),
+            ("1.0.0-beta", "1.0.0", ModDependencyProblem.Old),
+            ("v1.0.0+build", "1.0.0", ModDependencyProblem.None),
+            ("1.0.0", "1.0.0", ModDependencyProblem.None),
+            ("anything", null, ModDependencyProblem.None),
+            ("2.0.0", "1.9.9", ModDependencyProblem.None)
+        };
+
+        foreach (var testCase in cases)
+        {
+            var entries = new[]
+            {
+                DependencyEntry("Dep", true, testCase.Version, 0),
+                DependencyEntry("User", true, "1.0.0", 1, ("Dep", testCase.MinVersion))
+            };
+
+            var evaluation = ModDependencyRules.Evaluate(entries);
+
+            Assert.AreEqual(
+                testCase.Expected,
+                DependencyProblemFor(evaluation, "User", "Dep"),
+                $"version='{testCase.Version}' min='{testCase.MinVersion}'");
+        }
+    }
+
+    [TestMethod]
+    public void NeededOff_FollowsDependenciesTransitivelyThroughOffMods()
+    {
+        var entries = new[]
+        {
+            DependencyEntry("A", true, "1.0.0", 0, ("B", null)),
+            DependencyEntry("B", false, "1.0.0", 1, ("C", null)),
+            DependencyEntry("C", false, "1.0.0", 2, ("D", null)),
+            DependencyEntry("D", false, "1.0.0", 3)
+        };
+
+        var evaluation = ModDependencyRules.Evaluate(entries);
+
+        CollectionAssert.AreEqual(new[] { "B", "C", "D" }, evaluation.NeededOff.Select(entry => entry.Id).ToList());
+        CollectionAssert.AreEqual(new[] { "A" }, evaluation.Loaded.Select(entry => entry.Id).ToList());
+        Assert.AreEqual(1, evaluation.Checks.Count);
+        Assert.AreEqual(1, evaluation.UnmetCount);
+    }
+
+    [TestMethod]
+    public void DependencyCheck_DuplicateIds_LoadsFirstEnabledInOrder()
+    {
+        var firstEnabledIsOld = new[]
+        {
+            DependencyEntry("Dup", true, "1.0.0", 0),
+            DependencyEntry("Dup", true, "9.0.0", 1),
+            DependencyEntry("User", true, "1.0.0", 2, ("Dup", "2.0.0"))
+        };
+
+        var oldEvaluation = ModDependencyRules.Evaluate(firstEnabledIsOld);
+
+        Assert.AreEqual(ModDependencyProblem.Old, DependencyProblemFor(oldEvaluation, "User", "Dup"));
+        Assert.AreEqual(1, oldEvaluation.Loaded.Count(entry => entry.Id == "Dup"));
+
+        var firstDisabledSecondEnabled = new[]
+        {
+            DependencyEntry("Dup", false, "1.0.0", 0),
+            DependencyEntry("Dup", true, "9.0.0", 1),
+            DependencyEntry("User", true, "1.0.0", 2, ("Dup", "2.0.0"))
+        };
+
+        var loadedEvaluation = ModDependencyRules.Evaluate(firstDisabledSecondEnabled);
+
+        Assert.AreEqual(ModDependencyProblem.None, DependencyProblemFor(loadedEvaluation, "User", "Dup"));
+        Assert.AreEqual(0, loadedEvaluation.NeededOff.Count);
+    }
+
+    [TestMethod]
+    public void OrderViolations_OnlyCountLoadingDependenciesAfterTheMod()
+    {
+        var entries = new[]
+        {
+            DependencyEntry("A", true, "1.0.0", 0, ("Late", null)),
+            DependencyEntry("B", true, "1.0.0", 1, ("OffMod", null)),
+            DependencyEntry("Late", true, "1.0.0", 2),
+            DependencyEntry("OffMod", false, "1.0.0", 3)
+        };
+
+        var evaluation = ModDependencyRules.Evaluate(entries);
+
+        Assert.AreEqual(1, evaluation.OrderViolations.Count);
+        Assert.AreEqual("A", evaluation.OrderViolations[0].Mod.Id);
+        Assert.AreEqual("Late", evaluation.OrderViolations[0].Dependency.Id);
+        Assert.AreEqual(1, evaluation.UnmetCount);
+    }
+
+    [TestMethod]
+    public void Fixed_MovesDependenciesFirstStably()
+    {
+        var entries = new[]
+        {
+            DependencyEntry("A", true, "1.0.0", 0, ("B", null), ("C", null)),
+            DependencyEntry("X", true, "1.0.0", 1),
+            DependencyEntry("B", true, "1.0.0", 2, ("C", null)),
+            DependencyEntry("C", true, "1.0.0", 3),
+            DependencyEntry("Y", true, "1.0.0", 4)
+        };
+
+        var fixedEntries = ModDependencyRules.Fixed(entries);
+
+        CollectionAssert.AreEqual(new[] { "X", "C", "B", "A", "Y" }, fixedEntries.Select(entry => entry.Id).ToList());
+    }
+
+    [TestMethod]
+    public void Fixed_AppendsCycleMembersInOriginalOrder()
+    {
+        var entries = new[]
+        {
+            DependencyEntry("A", true, "1.0.0", 0, ("B", null)),
+            DependencyEntry("B", true, "1.0.0", 1, ("A", null)),
+            DependencyEntry("C", true, "1.0.0", 2),
+            DependencyEntry("D", true, "1.0.0", 3, ("A", null))
+        };
+
+        var fixedEntries = ModDependencyRules.Fixed(entries);
+
+        CollectionAssert.AreEqual(new[] { "C", "A", "B", "D" }, fixedEntries.Select(entry => entry.Id).ToList());
+    }
+
+    [TestMethod]
+    public void Fixed_IgnoresSelfDependency()
+    {
+        var entries = new[]
+        {
+            DependencyEntry("S", true, "1.0.0", 0, ("S", "1.0.0")),
+            DependencyEntry("T", false, "1.0.0", 1, ("S", null)),
+            DependencyEntry("U", true, "1.0.0", 2)
+        };
+
+        var evaluation = ModDependencyRules.Evaluate(entries);
+        var fixedEntries = ModDependencyRules.Fixed(entries);
+
+        Assert.AreEqual(ModDependencyProblem.None, DependencyProblemFor(evaluation, "S", "S"));
+        CollectionAssert.AreEqual(new[] { "S", "T", "U" }, fixedEntries.Select(entry => entry.Id).ToList());
+    }
+
+    [TestMethod]
+    public void Fixed_SeededDagIsPermutationWithNoOrderViolations()
+    {
+        var random = new Random(20261208);
+        for (int caseIndex = 0; caseIndex < 20; caseIndex++)
+        {
+            const int count = 24;
+            var byId = new Dictionary<string, ModDependencyEntryInput>();
+            for (int i = 0; i < count; i++)
+            {
+                var dependencies = new List<ModDependencyRequirementInput>();
+                for (int j = 0; j < i; j++)
+                {
+                    if (random.Next(4) == 0)
+                        dependencies.Add(new ModDependencyRequirementInput($"M{j}", null));
+                }
+
+                byId[$"M{i}"] = new ModDependencyEntryInput($"M{i}", "ModsDirectory", true, "1.0.0", dependencies, 0);
+            }
+
+            var shuffled = Enumerable.Range(0, count).OrderBy(_ => random.Next()).ToList();
+            var entries = new List<ModDependencyEntryInput>();
+            for (int position = 0; position < count; position++)
+                entries.Add(byId[$"M{shuffled[position]}"] with { OrderIndex = position });
+
+            var fixedEntries = ModDependencyRules.Fixed(entries).ToList();
+
+            Assert.AreEqual(count, fixedEntries.Count, $"case {caseIndex}");
+            CollectionAssert.AreEquivalent(
+                entries.Select(entry => entry.Id).ToList(),
+                fixedEntries.Select(entry => entry.Id).ToList(),
+                $"case {caseIndex}");
+            var positionById = fixedEntries.Select((entry, index) => (entry.Id, index)).ToDictionary(pair => pair.Id, pair => pair.index);
+            foreach (var entry in fixedEntries)
+            {
+                foreach (var dependency in entry.Dependencies)
+                {
+                    Assert.IsTrue(
+                        positionById[dependency.Id] < positionById[entry.Id],
+                        $"case {caseIndex}: {dependency.Id} must load before {entry.Id}; fixed={string.Join(",", fixedEntries.Select(placed => placed.Id))}");
+                }
+            }
+
+            var reindexed = fixedEntries.Select((entry, index) => entry with { OrderIndex = index }).ToList();
+            var evaluation = ModDependencyRules.Evaluate(reindexed);
+            Assert.AreEqual(0, evaluation.OrderViolations.Count, $"case {caseIndex}");
+            Assert.AreEqual(0, evaluation.UnmetCount, $"case {caseIndex}");
+        }
+    }
+
+    [TestMethod]
+    public void TryReadManifestInfo_RetainsDependencyMinVersions()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), "BetterModMenuTests_" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(tempPath, """
+            {
+              "id": "Example.Mod",
+              "version": "1.2.3",
+              "dependencies": [
+                "BaseLib",
+                { "id": "RitsuLib", "min_version": "0.4.0" },
+                { "id": "OtherLib", "minVersion": "1.2.3" },
+                { "id": "NoMin" },
+                { "id": "EmptyMin", "min_version": "" }
+              ]
+            }
+            """);
+
+            bool found = ManifestScanner.TryReadManifestInfo(tempPath, "Example.Mod", out var info);
+
+            Assert.IsTrue(found);
+            CollectionAssert.AreEqual(
+                new[] { "BaseLib", "RitsuLib", "OtherLib", "NoMin", "EmptyMin" },
+                info.Dependencies.ToList());
+            CollectionAssert.AreEqual(
+                info.Dependencies.ToList(),
+                info.DependencyRequirements.Select(requirement => requirement.Id).ToList());
+            CollectionAssert.AreEqual(
+                new string?[] { null, "0.4.0", "1.2.3", null, "" },
+                info.DependencyRequirements.Select(requirement => requirement.MinVersion).ToList());
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+    }
+
+    private static ModDependencyEntryInput DependencyEntry(
+        string id,
+        bool enabled,
+        string version,
+        int orderIndex,
+        params (string Id, string? MinVersion)[] dependencies) =>
+        new(
+            id,
+            "ModsDirectory",
+            enabled,
+            version,
+            dependencies.Select(dependency => new ModDependencyRequirementInput(dependency.Id, dependency.MinVersion)).ToArray(),
+            orderIndex);
+
+    private static ModDependencyProblem DependencyProblemFor(ModDependencyEvaluation evaluation, string modId, string dependencyId) =>
+        evaluation.Checks.Single(check => check.Mod.Id == modId && check.DependencyId == dependencyId).Problem;
+
 }
