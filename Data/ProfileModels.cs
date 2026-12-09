@@ -2,8 +2,22 @@ namespace BetterModMenu.Data;
 
 public class ModProfile
 {
+    public Guid Id { get; set; }
     public string Name { get; set; } = "Default";
+    // Source-aware snapshot: one entry per (mod id, source). Source is the game ModSource enum
+    // name ("None", "ModsDirectory", "SteamWorkshop"); "" is a legacy wildcard matching any source.
+    // Uninstalled mods keep their entries so reinstalling restores the saved on/off state.
+    public List<ProfileModEntry> Mods { get; set; } = new();
+    // Legacy view, still written for downgrade/competitor-importer compatibility:
+    // ids disabled in any source. Kept in sync from Mods by snapshot/normalize.
     public HashSet<string> DisabledMods { get; set; } = new();
+}
+
+public class ProfileModEntry
+{
+    public string Id { get; set; } = string.Empty;
+    public string Source { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
 }
 
 public class ProfileSaveData

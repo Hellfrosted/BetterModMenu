@@ -23,7 +23,7 @@ namespace MegaCrit.Sts2.Core.Nodes.Screens.ModdingScreen
         public FakeMod? Mod { get; set; }
         public T? GetNodeOrNull<T>(string path) where T : class => null;
     }
-    internal class FakeMod { public FakeManifest? manifest { get; set; } }
+    internal class FakeMod { public FakeManifest? manifest { get; set; } public string modSource { get; set; } = "None"; }
     internal class FakeManifest { public string? id { get; set; } }
 }
 
@@ -44,7 +44,7 @@ namespace MegaCrit.Sts2.Core.Saves
     }
     internal class FakeSettingsSave { public FakeModSettings? ModSettings { get; set; } }
     internal class FakeModSettings { public List<FakeModSetting> ModList { get; set; } = []; }
-    internal class FakeModSetting { public string Id { get; set; } = ""; public bool IsEnabled { get; set; } }
+    internal class FakeModSetting { public string Id { get; set; } = ""; public string Source { get; set; } = "None"; public bool IsEnabled { get; set; } }
 }
 
 namespace BetterModMenu.Data
@@ -68,8 +68,18 @@ namespace BetterModMenu.Data
         public static void SnapshotCurrentState()
         {
             var mods = SaveManager.Instance?.SettingsSave?.ModSettings?.ModList;
-            if (mods != null)
-                CurrentProfile.DisabledMods = mods.Where(mod => !mod.IsEnabled).Select(mod => mod.Id).ToHashSet();
+            if (mods == null)
+                return;
+
+            var current = mods
+                .Where(mod => !string.IsNullOrWhiteSpace(mod.Id))
+                .Select(mod => new ProfileModEntry { Id = mod.Id, Source = mod.Source, Enabled = mod.IsEnabled })
+                .ToList();
+            CurrentProfile.Mods = ProfileStateRules.MergeSnapshotMods(CurrentProfile.Mods, current);
+            CurrentProfile.DisabledMods = CurrentProfile.Mods
+                .Where(entry => !entry.Enabled)
+                .Select(entry => entry.Id)
+                .ToHashSet(StringComparer.Ordinal);
         }
         public static bool SaveInMemoryState()
         {

@@ -11,6 +11,7 @@ namespace BetterModMenu.Data;
 public static class ProfileManager
 {
     public const string ErrorRestoredProfileSaveCouldNotBeWritten = "The restored profile save could not be written.";
+    public const string ErrorSaveReadOnlyAfterCorruptRecovery = "Profile save is read-only because the corrupt save file could not be set aside.";
 
     public static readonly MegaCrit.Sts2.Core.Logging.Logger ModLogger = new("BetterModMenu", LogType.Generic);
     private const int AutomaticBackupRetentionCount = 12;
@@ -19,10 +20,12 @@ public static class ProfileManager
     private static readonly HashSet<ProfileBackupReason> AutomaticBackupsThisProcess = new();
     public static string? LastPersistenceError { get; private set; }
     public static string? LastBackupError { get; private set; }
+    // Set when corrupt-save recovery loaded a backup/default in memory but could not set the
+    // corrupt file aside. SaveToPath refuses to write while this is set.
+    public static bool IsStateReadOnly { get; private set; }
 
     public static string SavePath => ConfigPaths.SavePath;
     internal static string ExportDirectory => Path.Combine(Path.GetDirectoryName(SavePath) ?? string.Empty, "exports");
-    internal static string BackupDirectory => Path.Combine(Path.GetDirectoryName(SavePath) ?? string.Empty, "backups");
     internal static IReadOnlyList<string> ConfigExtensions => ConfigPaths.ConfigExtensions;
 
     public static bool TryGetPortableConfigPath(out string path) => ConfigPaths.TryGetPortableConfigPath(out path);
@@ -54,6 +57,7 @@ public static class ProfileManager
         WorkshopTags.Reset();
         LastPersistenceError = null;
         LastBackupError = null;
+        IsStateReadOnly = false;
     }
 
     public static ModProfile CurrentProfile
@@ -68,7 +72,7 @@ public static class ProfileManager
     public static void NormalizeProfileIndex()
     {
         if (Profiles.Count == 0)
-            Profiles.Add(new ModProfile { Name = "Default" });
+            Profiles.Add(new ModProfile { Id = Guid.NewGuid(), Name = "Default" });
 
         if (CurrentProfileIndex < 0)
             CurrentProfileIndex = 0;
@@ -79,13 +83,26 @@ public static class ProfileManager
     public static void SnapshotIntoProfile(ModProfile profile)
     {
         var options = SaveManager.Instance?.SettingsSave?.ModSettings;
-        if (options == null) return;
-        profile.DisabledMods.Clear();
-        foreach (var mod in options.ModList)
-        {
-            if (!mod.IsEnabled && mod.Id != null)
-                profile.DisabledMods.Add(mod.Id);
-        }
+        if (options?.ModList == null) return;
+
+        var current = options.ModList
+            .Where(mod => !string.IsNullOrWhiteSpace(mod.Id))
+            .Select(mod => new ProfileModEntry
+            {
+                Id = mod.Id!,
+                // Game ModSource enum name: "None", "ModsDirectory", or "SteamWorkshop".
+                Source = mod.Source.ToString(),
+                Enabled = mod.IsEnabled
+            })
+            .ToList();
+
+        // Game list is truth for installed mods; entries for uninstalled mods are retained.
+        profile.Mods = ProfileStateRules.MergeSnapshotMods(profile.Mods, current);
+        profile.DisabledMods = new HashSet<string>(
+            profile.Mods.Where(entry => !entry.Enabled).Select(entry => entry.Id),
+            StringComparer.Ordinal);
+        if (profile.Id == Guid.Empty)
+            profile.Id = Guid.NewGuid();
     }
 
     public static void SnapshotCurrentState()
@@ -154,6 +171,12 @@ public static class ProfileManager
     public static bool SaveToPath(string path)
     {
         LastPersistenceError = null;
+        if (IsStateReadOnly)
+        {
+            LastPersistenceError = ErrorSaveReadOnlyAfterCorruptRecovery;
+            ModLogger.Error($"Refusing to save profile state to '{path}': {LastPersistenceError}");
+            return false;
+        }
         if (ProfileSaveStorage.TryWrite(path, State, out string? error))
         {
             ConfigPaths.SetActiveConfigExtensionFromPath(path);
@@ -182,7 +205,16 @@ public static class ProfileManager
             if (File.Exists(savePath))
                 BackupExistingSaveOnce(savePath, ProfileBackupReason.RunStart, out _);
 
-            ApplySaveData(ProfileSaveStorage.LoadOrDefault(savePath));
+            var loaded = ProfileSaveStorage.LoadWithRecovery(
+                savePath, ConfigExtensions, DateTimeOffset.UtcNow,
+                out bool recoveredFromBackup, out bool readOnly, out string? brokenPath);
+            IsStateReadOnly = readOnly;
+            if (!string.IsNullOrEmpty(brokenPath))
+                ModLogger.Error($"Corrupt profile save was set aside to '{brokenPath}'" +
+                    (recoveredFromBackup ? "; recovered the newest readable backup." : "; no readable backup was found, starting fresh."));
+            else if (recoveredFromBackup || readOnly)
+                ModLogger.Error("Corrupt profile save could not be set aside; loaded state is read-only until the corrupt file is removed.");
+            ApplySaveData(loaded);
             if (File.Exists(savePath))
                 ConfigPaths.SetActiveConfigExtensionFromPath(savePath);
         }
@@ -190,21 +222,21 @@ public static class ProfileManager
         {
             ResetState();
             ModLogger.Error($"Profile format corrupted:\n{ex}");
-            Profiles.Add(new ModProfile { Name = "Default" });
+            Profiles.Add(new ModProfile { Id = Guid.NewGuid(), Name = "Default" });
             NormalizeProfileIndex();
         }
         catch (IOException ex)
         {
             ResetState();
             ModLogger.Error($"Unable to read profile save file. It may be locked by another program.\n{ex}");
-            Profiles.Add(new ModProfile { Name = "Default" });
+            Profiles.Add(new ModProfile { Id = Guid.NewGuid(), Name = "Default" });
             NormalizeProfileIndex();
         }
         catch (Exception ex)
         {
             ResetState();
             ModLogger.Error($"Failed to load mod profiles:\n{ex}");
-            Profiles.Add(new ModProfile { Name = "Default" });
+            Profiles.Add(new ModProfile { Id = Guid.NewGuid(), Name = "Default" });
             NormalizeProfileIndex();
         }
     }
@@ -308,7 +340,32 @@ public static class ProfileManager
     private static void ApplySaveData(ProfileSaveData saveData)
     {
         State = ProfileSaveStorage.Normalize(saveData);
+        ExpandLegacyWildcardProfiles(State);
         NormalizeProfileIndex();
+    }
+
+    // Profiles migrated from legacy DisabledMods carry wildcard ("") entries. Expand them once
+    // against the current game split so a copy set aside in the game list stays off (and legacy
+    // on/off is kept for every installed copy). Skipped when the game list is not loaded yet;
+    // wildcard resolution still applies the legacy disabled set on switch.
+    private static void ExpandLegacyWildcardProfiles(ProfileSaveData saveData)
+    {
+        var options = SaveManager.Instance?.SettingsSave?.ModSettings;
+        if (options?.ModList == null || options.ModList.Count == 0)
+            return;
+
+        var current = options.ModList
+            .Where(mod => !string.IsNullOrWhiteSpace(mod.Id))
+            .Select(mod => new ProfileModEntry { Id = mod.Id!, Source = mod.Source.ToString(), Enabled = mod.IsEnabled })
+            .ToList();
+        if (current.Count == 0)
+            return;
+
+        foreach (var profile in saveData.Profiles)
+        {
+            if (profile.Mods.Count > 0 && profile.Mods.All(entry => string.IsNullOrWhiteSpace(entry.Source)))
+                profile.Mods = ProfileStateRules.DeriveModsFromLegacyDisabled(profile.DisabledMods, current);
+        }
     }
 
     private static bool TryReadProfileSaveData(string path, out ProfileSaveData saveData, out string? error)
@@ -318,7 +375,6 @@ public static class ProfileManager
 
     private static bool BackupExistingSave(string savePath, ProfileBackupReason reason, out string backupPath)
     {
-        bool backedUpSettings = BackupCurrentModSettings(reason, out string settingsBackupPath);
         if (ProfileBackupService.TryBackupExistingSave(savePath, reason, DateTimeOffset.UtcNow, out backupPath, out string? error))
         {
             LastBackupError = null;
@@ -329,13 +385,6 @@ public static class ProfileManager
             {
                 ModLogger.Error($"Failed to prune automatic profile backups: {pruneError}");
             }
-            return true;
-        }
-
-        if (backedUpSettings && string.IsNullOrEmpty(error))
-        {
-            LastBackupError = null;
-            backupPath = settingsBackupPath;
             return true;
         }
 
@@ -352,27 +401,6 @@ public static class ProfileManager
         if (!CloudBackupService.TryMirrorFile(CloudBackups, kind, sourcePath, out _, out string? error) && !string.IsNullOrEmpty(error))
             ModLogger.Error($"Failed to mirror BetterModMenu backup to cloud directory: {error}");
 #endif
-    }
-
-    private static bool BackupCurrentModSettings(ProfileBackupReason reason, out string settingsBackupPath)
-    {
-        var inputs = ModListExportInputCollector.Collect(ConfigExtensions);
-        if (ModSettingsBackupService.TryWriteSnapshot(BackupDirectory, inputs, reason, DateTimeOffset.UtcNow, out settingsBackupPath, out string? error))
-        {
-            MirrorCloudBackup(CloudBackupKind.ModSettings, settingsBackupPath);
-            if (reason != ProfileBackupReason.Manual &&
-                !ModSettingsBackupService.TryPruneAutomaticBackups(BackupDirectory, AutomaticBackupRetentionCount, out string? pruneError) &&
-                !string.IsNullOrEmpty(pruneError))
-            {
-                ModLogger.Error($"Failed to prune automatic mod-settings backups: {pruneError}");
-            }
-            return true;
-        }
-
-        if (!string.IsNullOrEmpty(error))
-            ModLogger.Error($"Failed to create {reason} mod-settings backup: {error}");
-
-        return false;
     }
 
     private static bool BackupExistingSaveOnce(string savePath, ProfileBackupReason reason, out string backupPath)

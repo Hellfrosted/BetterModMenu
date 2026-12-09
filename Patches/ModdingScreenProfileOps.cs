@@ -45,7 +45,11 @@ internal static class ModdingScreenProfileOps
             if (options != null)
             {
                 foreach (var mod in options.ModList)
-                    mod.IsEnabled = !profile.DisabledMods.Contains(mod.Id);
+                {
+                    // Source-aware: unseen (id, source) copies are left as they are in the game list.
+                    if (ProfileStateRules.TryResolveEnabled(profile, mod.Id, mod.Source.ToString(), out bool enabled))
+                        mod.IsEnabled = enabled;
+                }
             }
 
             if (!ProfileManager.SaveInMemoryState())
@@ -88,7 +92,9 @@ internal static class ModdingScreenProfileOps
                 continue;
 
             string modId = row.Mod.manifest.id ?? "";
-            bool isOn = !string.IsNullOrEmpty(modId) && !profile.DisabledMods.Contains(modId);
+            bool isOn = ProfileStateRules.TryResolveEnabled(profile, modId, row.Mod.modSource.ToString(), out bool resolved)
+                ? resolved
+                : !string.IsNullOrEmpty(modId) && !profile.DisabledMods.Contains(modId);
             var tickbox = row.GetNodeOrNull<NTickbox>(ModdingScreenConstants.TickboxPath);
             if (tickbox == null)
                 continue;
@@ -109,9 +115,15 @@ internal static class ModdingScreenProfileOps
         ProfileManager.SnapshotCurrentState();
         var previousProfiles = CloneProfiles(ProfileManager.Profiles);
         int previousProfileIndex = ProfileManager.CurrentProfileIndex;
+        string newName = "Profile " + (ProfileManager.Profiles.Count + 1);
+        while (ProfileManager.Profiles.Any(profile => string.Equals(profile.Name, newName, StringComparison.Ordinal)))
+            newName += " (2)";
+
         var newProfile = new ModProfile
         {
-            Name = "Profile " + (ProfileManager.Profiles.Count + 1),
+            Id = Guid.NewGuid(),
+            Name = newName,
+            Mods = CloneEntries(ProfileManager.CurrentProfile.Mods),
             DisabledMods = new HashSet<string>(ProfileManager.CurrentProfile.DisabledMods)
         };
 
@@ -124,13 +136,23 @@ internal static class ModdingScreenProfileOps
         ProfileManager.CurrentProfileIndex = previousProfileIndex;
     }
 
-    public static bool TryRenameCurrentProfile(string newName)
+    public static bool TryRenameCurrentProfile(string? newName)
     {
-        string trimmedName = newName.Trim();
+        // Matches ModdingGroupRules: trimmed, non-empty, and no other profile with the same
+        // name under ordinal (case-sensitive) comparison. Keeping the current name is a no-op success.
+        string trimmedName = newName?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(trimmedName))
             return false;
 
-        string previousName = ProfileManager.CurrentProfile.Name;
+        var current = ProfileManager.CurrentProfile;
+        if (string.Equals(trimmedName, current.Name, StringComparison.Ordinal))
+            return true;
+        if (ProfileManager.Profiles.Any(profile =>
+                !ReferenceEquals(profile, current) &&
+                string.Equals(profile.Name, trimmedName, StringComparison.Ordinal)))
+            return false;
+
+        string previousName = current.Name;
         ProfileManager.CurrentProfile.Name = trimmedName;
         if (ProfileManager.SaveInMemoryState())
             return true;
@@ -144,9 +166,19 @@ internal static class ModdingScreenProfileOps
         return profiles
             .Select(profile => new ModProfile
             {
+                Id = profile.Id,
                 Name = profile.Name,
+                Mods = CloneEntries(profile.Mods),
                 DisabledMods = new HashSet<string>(profile.DisabledMods, StringComparer.Ordinal)
             })
             .ToList();
+    }
+
+    private static List<ProfileModEntry> CloneEntries(IReadOnlyList<ProfileModEntry>? entries)
+    {
+        return entries?
+            .Where(entry => entry != null)
+            .Select(entry => new ProfileModEntry { Id = entry.Id, Source = entry.Source, Enabled = entry.Enabled })
+            .ToList() ?? new List<ProfileModEntry>();
     }
 }
