@@ -1130,8 +1130,8 @@ public class LogicTests
         });
 
         string expected = string.Join(Environment.NewLine,
-            "Mod Id,Name,Version,Enabled,Group,Workshop Link,Alias,Notes",
-            "Example.Mod,\"Example, Mod\",1.2.3,TRUE,\"QoL \"\"Core\"\"\",,,",
+            "Mod Id,Name,Version,Enabled,Group,Workshop Link,Alias,Notes,Source",
+            "Example.Mod,\"Example, Mod\",1.2.3,TRUE,\"QoL \"\"Core\"\"\",,,,ModsDirectory",
             string.Empty);
 
         Assert.AreEqual(expected, csv);
