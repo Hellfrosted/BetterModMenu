@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using BetterModMenu.Data;
 using Godot;
 
 namespace BetterModMenu.Patches;
@@ -16,7 +17,12 @@ internal sealed class ModdingScreenSession
     public Vector2? OriginalModsScrollPosition { get; set; }
     public Vector2? OriginalModsScrollSize { get; set; }
     public string SearchQuery { get; set; } = string.Empty;
-    public Dictionary<string, Data.ModSearchResult> SearchResults { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, ModSearchResult> SearchResults { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ModShowFilter ShowFilter { get; set; } = ModShowFilter.All;
+    public List<ModSearchDocument>? CachedSearchDocuments { get; set; }
+    public long CachedSearchFingerprint { get; set; }
+    public HashSet<string> PinnedVisibleModIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? PinKey { get; set; }
     public string SelectedModId { get; set; } = string.Empty;
     public TopBarControls? TopBarControls { get; set; }
     public int TickboxSuppressionDepth { get; set; }
@@ -36,6 +42,11 @@ internal sealed class ModdingScreenSession
         OriginalModsScrollSize = null;
         SearchQuery = string.Empty;
         SearchResults.Clear();
+        ShowFilter = ModShowFilter.All;
+        CachedSearchDocuments = null;
+        CachedSearchFingerprint = 0;
+        PinnedVisibleModIds.Clear();
+        PinKey = null;
         SelectedModId = string.Empty;
         TopBarControls = null;
         TickboxSuppressionDepth = 0;

@@ -55,6 +55,11 @@ internal static class ModdingScreenActionFlow
                 session.SearchQuery = query;
                 refreshGroupsUI();
             },
+            showFilter =>
+            {
+                session.ShowFilter = showFilter;
+                refreshGroupsUI();
+            },
             onAddGroupRequested);
 
         RefreshProfileDropdown(screen);

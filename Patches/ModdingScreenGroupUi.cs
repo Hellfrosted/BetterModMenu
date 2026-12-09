@@ -13,8 +13,7 @@ internal static class ModdingScreenGroupUi
     public static void RefreshGroupsUI(
         Control modRowContainer,
         List<Node> generatedGroupNodes,
-        string searchQuery,
-        Dictionary<string, ModSearchResult> searchResults,
+        ModdingScreenSession session,
         Action refreshGroupsUI,
         Action<string> renameGroup,
         Action<string, int> moveGroup,
@@ -23,13 +22,17 @@ internal static class ModdingScreenGroupUi
         var rows = CollectRowsAndClearGeneratedNodes(modRowContainer, generatedGroupNodes);
         var modOrder = BuildModOrderLookup();
         var assignedGroups = ModdingGroupStateOps.BuildAssignedGroupLookup(rows.Select(row => row.Mod?.manifest?.id ?? ""));
-        if (!string.IsNullOrWhiteSpace(searchQuery))
+        if (ModSearchRules.HasTerms(session.SearchQuery) || session.ShowFilter != ModShowFilter.All)
         {
-            ApplySearchLayout(modRowContainer, rows, assignedGroups, searchQuery, searchResults);
+            ApplySearchLayout(rows, assignedGroups, session);
             return;
         }
 
-        searchResults.Clear();
+        session.SearchResults.Clear();
+        session.CachedSearchDocuments = null;
+        session.CachedSearchFingerprint = 0;
+        session.PinnedVisibleModIds.Clear();
+        session.PinKey = null;
         var layout = ModdingScreenGroupLayoutBuilder.Build(
             rows.Select(row => new ModdingScreenGroupLayoutRow<NModMenuRow>(row, row.Mod?.manifest?.id ?? "")),
             assignedGroups,
@@ -41,52 +44,139 @@ internal static class ModdingScreenGroupUi
         BuildGroupHeaders(modRowContainer, generatedGroupNodes, layout.Groups, refreshGroupsUI, renameGroup, moveGroup, toggleAllInGroup);
     }
 
+    // Filters rows in place: container (group) order is preserved, never score-reordered,
+    // and collapsed groups are effectively forced open because headers are not rebuilt here.
     private static void ApplySearchLayout(
-        Control container,
         IReadOnlyList<NModMenuRow> rows,
         IReadOnlyDictionary<string, string> assignedGroups,
-        string searchQuery,
-        Dictionary<string, ModSearchResult> searchResults)
+        ModdingScreenSession session)
     {
-        searchResults.Clear();
-        var rowsByModId = new Dictionary<string, NModMenuRow>(StringComparer.OrdinalIgnoreCase);
+        var documents = GetSearchDocuments(rows, assignedGroups, session);
+        var results = ModSearchRules.Evaluate(documents, session.SearchQuery, session.ShowFilter);
+        var resultIds = new HashSet<string>(results.Select(result => result.ModId), StringComparer.OrdinalIgnoreCase);
+
+        UpdatePinnedVisibleModIds(session, resultIds);
+
+        session.SearchResults.Clear();
+        foreach (var result in results)
+            session.SearchResults[result.ModId] = result;
+
         foreach (var row in rows)
         {
             string modId = row.Mod?.manifest?.id ?? string.Empty;
-            if (!string.IsNullOrWhiteSpace(modId) && !rowsByModId.ContainsKey(modId))
-                rowsByModId[modId] = row;
+            bool visible = !string.IsNullOrWhiteSpace(modId) &&
+                (resultIds.Contains(modId) || session.PinnedVisibleModIds.Contains(modId));
+            row.Visible = visible;
+            if (visible)
+                SyncSearchModeGroupDropdown(row, assignedGroups);
         }
-        var documents = rowsByModId.Values.Select(row => BuildSearchDocument(row, assignedGroups));
-        var results = ModSearchRules.Search(documents, searchQuery);
+    }
 
-        int index = 0;
-        foreach (var result in results)
+    // Kept-rows rule: a row that matched before an edit (same search/filter choice) stays
+    // visible until the search or filter is re-chosen, so it never vanishes under the mouse.
+    private static void UpdatePinnedVisibleModIds(ModdingScreenSession session, HashSet<string> resultIds)
+    {
+        string pinKey = session.SearchQuery + "\n" + session.ShowFilter;
+        if (!string.Equals(pinKey, session.PinKey, StringComparison.Ordinal))
         {
-            if (!rowsByModId.TryGetValue(result.ModId, out var row))
+            session.PinKey = pinKey;
+            session.PinnedVisibleModIds.Clear();
+            return;
+        }
+
+        var dropped = session.SearchResults.Keys
+            .Where(modId => !resultIds.Contains(modId))
+            .ToList();
+        if (dropped.Count == 1)
+        {
+            session.PinnedVisibleModIds.Add(dropped[0]);
+        }
+        else if (dropped.Count > 1 &&
+            dropped.Any(modId => string.Equals(modId, session.SelectedModId, StringComparison.OrdinalIgnoreCase)))
+        {
+            session.PinnedVisibleModIds.Add(session.SelectedModId);
+        }
+    }
+
+    private static List<ModSearchDocument> GetSearchDocuments(
+        IReadOnlyList<NModMenuRow> rows,
+        IReadOnlyDictionary<string, string> assignedGroups,
+        ModdingScreenSession session)
+    {
+        long fingerprint = ComputeSearchFingerprint(rows, assignedGroups);
+        if (session.CachedSearchDocuments != null && fingerprint == session.CachedSearchFingerprint)
+            return session.CachedSearchDocuments;
+
+        var dependedOnByOthers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+        {
+            foreach (string dependencyId in row.Mod?.manifest?.dependencies?.Select(dependency => dependency.id) ?? Enumerable.Empty<string>())
+            {
+                if (!string.IsNullOrWhiteSpace(dependencyId))
+                    dependedOnByOthers.Add(dependencyId);
+            }
+        }
+
+        var documents = new List<ModSearchDocument>();
+        var seenModIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+        {
+            string modId = row.Mod?.manifest?.id ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(modId) || !seenModIds.Add(modId))
                 continue;
 
-            searchResults[result.ModId] = result;
-            row.Visible = true;
-            container.MoveChild(row, index++);
-            SyncSearchModeGroupDropdown(row, assignedGroups);
+            documents.Add(BuildSearchDocument(row, assignedGroups, dependedOnByOthers.Contains(modId)));
         }
 
-        foreach (var row in rows)
+        session.CachedSearchDocuments = documents;
+        session.CachedSearchFingerprint = fingerprint;
+        return documents;
+    }
+
+    // Cheap change signals only: row identity/order, enabled tick, assigned group, alias/notes,
+    // workshop tags and gameplay impact. Anything that would change a document changes this.
+    private static long ComputeSearchFingerprint(
+        IReadOnlyList<NModMenuRow> rows,
+        IReadOnlyDictionary<string, string> assignedGroups)
+    {
+        unchecked
         {
-            string modId = row.Mod?.manifest?.id ?? string.Empty;
-            row.Visible = !string.IsNullOrWhiteSpace(modId) && searchResults.ContainsKey(modId);
+            long hash = 17;
+            foreach (var row in rows)
+            {
+                string modId = row.Mod?.manifest?.id ?? string.Empty;
+                hash = hash * 31 + (long)row.GetInstanceId();
+                hash = hash * 31 + modId.GetHashCode();
+                hash = hash * 31 + (IsRowEnabled(row) ? 1 : 0);
+                hash = hash * 31 + (assignedGroups.TryGetValue(modId, out string? group) ? group?.GetHashCode() ?? 0 : 0);
+
+                ModAnnotation annotation = ProfileManager.GetModAnnotation(modId);
+                hash = hash * 31 + (annotation.Alias?.GetHashCode() ?? 0);
+                hash = hash * 31 + (annotation.Notes?.GetHashCode() ?? 0);
+
+                foreach (string tag in ProfileManager.GetWorkshopTags(modId))
+                    hash = hash * 31 + (tag?.GetHashCode() ?? 0);
+
+                hash = hash * 31 + (ProfileManager.ModGameplayImpactCache.TryGetValue(modId, out bool affectsGameplay) && affectsGameplay ? 1 : 0);
+            }
+
+            return hash;
         }
     }
 
     private static ModSearchDocument BuildSearchDocument(
         NModMenuRow row,
-        IReadOnlyDictionary<string, string> assignedGroups)
+        IReadOnlyDictionary<string, string> assignedGroups,
+        bool isLibrary)
     {
         var manifest = row.Mod?.manifest;
         string modId = manifest?.id ?? string.Empty;
         ModAnnotation annotation = ProfileManager.GetModAnnotation(modId);
         SteamWorkshopLinkResolver.TryGetPublishedFileId(row.Mod?.path, out string workshopId);
         SteamWorkshopLinkResolver.TryGetWorkshopUrl(row.Mod?.path, out string workshopUrl);
+        string assignedGroup = assignedGroups.TryGetValue(modId, out string? group) && !string.IsNullOrWhiteSpace(group)
+            ? group
+            : ModdingScreenConstants.UnassignedGroup;
         return new ModSearchDocument(modId, manifest?.name ?? modId)
         {
             Author = manifest?.author ?? string.Empty,
@@ -95,12 +185,14 @@ internal static class ModdingScreenGroupUi
             Notes = annotation.Notes,
             Version = manifest?.version ?? string.Empty,
             Dependencies = manifest?.dependencies?.Select(dependency => dependency.id).Where(id => !string.IsNullOrWhiteSpace(id)).ToArray() ?? Array.Empty<string>(),
-            Group = assignedGroups.TryGetValue(modId, out string? group) && !string.IsNullOrWhiteSpace(group)
-                ? ModdingGroupStateOps.GetDisplayGroupName(group)
-                : ModdingGroupStateOps.GetDisplayGroupName(ModdingScreenConstants.UnassignedGroup),
+            Group = ModdingGroupStateOps.GetDisplayGroupName(assignedGroup),
             Enabled = IsRowEnabled(row),
             WorkshopId = workshopId,
-            WorkshopUrl = workshopUrl
+            WorkshopUrl = workshopUrl,
+            Tags = ProfileManager.GetWorkshopTags(modId).ToArray(),
+            AffectsGameplay = ProfileManager.ModGameplayImpactCache.TryGetValue(modId, out bool affectsGameplay) && affectsGameplay,
+            IsLibrary = isLibrary,
+            IsUncategorized = assignedGroup == ModdingScreenConstants.UnassignedGroup
         };
     }
 

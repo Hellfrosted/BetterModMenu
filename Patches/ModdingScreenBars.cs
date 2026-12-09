@@ -62,6 +62,9 @@ internal sealed class GroupBarControls(
     Button tutorialButton,
     Button? cloudButton,
     LineEdit searchInput,
+    Button allFilterButton,
+    Button enabledFilterButton,
+    Button disabledFilterButton,
     Label searchResultLabel,
     Label groupLabel,
     LineEdit newGroupInput,
@@ -81,11 +84,21 @@ internal sealed class GroupBarControls(
     public Button TutorialButton { get; } = tutorialButton;
     public Button? CloudButton { get; } = cloudButton;
     public LineEdit SearchInput { get; } = searchInput;
+    public Button AllFilterButton { get; } = allFilterButton;
+    public Button EnabledFilterButton { get; } = enabledFilterButton;
+    public Button DisabledFilterButton { get; } = disabledFilterButton;
     public Label SearchResultLabel { get; } = searchResultLabel;
     public Label GroupLabel { get; } = groupLabel;
     public LineEdit NewGroupInput { get; } = newGroupInput;
     public Button NewGroupButton { get; } = newGroupButton;
     public Control FlexibleSpacer { get; } = flexibleSpacer;
+
+    public void SetShowFilter(ModShowFilter showFilter)
+    {
+        AllFilterButton.ButtonPressed = showFilter == ModShowFilter.All;
+        EnabledFilterButton.ButtonPressed = showFilter == ModShowFilter.Enabled;
+        DisabledFilterButton.ButtonPressed = showFilter == ModShowFilter.Disabled;
+    }
 
     public void SetCompact(bool isCompact)
     {
@@ -214,6 +227,7 @@ internal static class ModdingScreenBars
         Action onTutorialPressed,
         Action onCloudBackupPressed,
         Action<string> onSearchChanged,
+        Action<ModShowFilter> onShowFilterChanged,
         Func<string, bool> onAddGroupRequested)
     {
         var groupBar = new VBoxContainer { Name = "BetterModMenuGroupBar" };
@@ -315,6 +329,14 @@ internal static class ModdingScreenBars
         searchInput.TextChanged += text => onSearchChanged(text);
         searchBar.AddChild(searchInput);
 
+        var allFilterButton = CreateShowFilterChip("All", "Show all mods, enabled and disabled.", ModShowFilter.All, onShowFilterChanged);
+        searchBar.AddChild(allFilterButton);
+        var enabledFilterButton = CreateShowFilterChip("Enabled", "Show only enabled mods. Combines with the search text.", ModShowFilter.Enabled, onShowFilterChanged);
+        searchBar.AddChild(enabledFilterButton);
+        var disabledFilterButton = CreateShowFilterChip("Disabled", "Show only disabled mods. Combines with the search text.", ModShowFilter.Disabled, onShowFilterChanged);
+        searchBar.AddChild(disabledFilterButton);
+        allFilterButton.ButtonPressed = true;
+
         var searchResultLabel = new Label
         {
             Text = "",
@@ -355,7 +377,21 @@ internal static class ModdingScreenBars
         };
         primaryRow.AddChild(newGroupBtn);
 
-        return new GroupBarControls(groupBar, searchBar, primaryRow, secondaryRow, portableToggle, backupButton, loadBackupButton, exportButton, logsButton, styleButton, tutorialButton, cloudButton, searchInput, searchResultLabel, groupLabel, newGroupInput, newGroupBtn, flexibleSpacer);
+        return new GroupBarControls(groupBar, searchBar, primaryRow, secondaryRow, portableToggle, backupButton, loadBackupButton, exportButton, logsButton, styleButton, tutorialButton, cloudButton, searchInput, allFilterButton, enabledFilterButton, disabledFilterButton, searchResultLabel, groupLabel, newGroupInput, newGroupBtn, flexibleSpacer);
+    }
+
+    private static Button CreateShowFilterChip(string text, string tooltip, ModShowFilter filter, Action<ModShowFilter> onShowFilterChanged)
+    {
+        var chip = new Button
+        {
+            Text = text,
+            TooltipText = tooltip,
+            ToggleMode = true,
+            CustomMinimumSize = new Vector2(ModdingScreenConstants.TopBarButtonMinWidth, ModdingScreenConstants.ToolbarControlHeight)
+        };
+        ModdingScreenVanillaStyle.ApplyButton(chip);
+        chip.Pressed += () => onShowFilterChanged(filter);
+        return chip;
     }
 
     // One banner for unmet dependencies and failed loads. Hidden until RefreshDependencyBanner

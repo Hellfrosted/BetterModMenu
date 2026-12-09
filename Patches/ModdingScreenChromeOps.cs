@@ -31,6 +31,7 @@ internal static class ModdingScreenChromeOps
         Action onTutorialPressed,
         Action onCloudBackupPressed,
         Action<string> onSearchChanged,
+        Action<ModShowFilter> onShowFilterChanged,
         Func<string, bool> onAddGroupRequested)
     {
         ApplyScrollMaskClip(screen);
@@ -38,7 +39,7 @@ internal static class ModdingScreenChromeOps
         EnsureLayoutSignals(screen, session);
         EnsureScrollbarPersistenceSignals(screen, session);
         EnsureTopBar(session, onProfileSelected, onNewProfilePressed, onRenameProfilePressed, onDeleteProfilePressed);
-        EnsureGroupBar(session, onPortableModeToggled, onManualBackupPressed, onLoadBackupPressed, onExportModListPressed, onViewLogsPressed, onStyleEditorPressed, onTutorialPressed, onCloudBackupPressed, onSearchChanged, onAddGroupRequested);
+        EnsureGroupBar(session, onPortableModeToggled, onManualBackupPressed, onLoadBackupPressed, onExportModListPressed, onViewLogsPressed, onStyleEditorPressed, onTutorialPressed, onCloudBackupPressed, onSearchChanged, onShowFilterChanged, onAddGroupRequested);
     }
 
     public static void RefreshGroupsUI(
@@ -56,8 +57,7 @@ internal static class ModdingScreenChromeOps
         ModdingScreenGroupUi.RefreshGroupsUI(
             modRowContainer,
             session.GeneratedGroupNodes,
-            session.SearchQuery,
-            session.SearchResults,
+            session,
             refreshGroupsUI,
             renameGroup,
             moveGroup,
@@ -192,6 +192,7 @@ internal static class ModdingScreenChromeOps
         Action onTutorialPressed,
         Action onCloudBackupPressed,
         Action<string> onSearchChanged,
+        Action<ModShowFilter> onShowFilterChanged,
         Func<string, bool> onAddGroupRequested)
     {
         if (session.ChromeRoot == null)
@@ -219,6 +220,7 @@ internal static class ModdingScreenChromeOps
             onTutorialPressed,
             onCloudBackupPressed,
             onSearchChanged,
+            onShowFilterChanged,
             onAddGroupRequested);
 
         session.GroupBarControls = builtGroupBar;
@@ -228,7 +230,7 @@ internal static class ModdingScreenChromeOps
 
     private static void ApplySearchSelectionRule(NModdingScreen screen, ModdingScreenSession session, Control modRowContainer)
     {
-        if (string.IsNullOrWhiteSpace(session.SearchQuery))
+        if (!ModSearchRules.HasTerms(session.SearchQuery) && session.ShowFilter == ModShowFilter.All)
         {
             ModdingScreenInfoPanelOps.Refresh(screen, session);
             return;
@@ -268,7 +270,8 @@ internal static class ModdingScreenChromeOps
         if (controls == null || !GodotObject.IsInstanceValid(controls.SearchResultLabel))
             return;
 
-        controls.SearchResultLabel.Text = string.IsNullOrWhiteSpace(session.SearchQuery)
+        controls.SetShowFilter(session.ShowFilter);
+        controls.SearchResultLabel.Text = !ModSearchRules.HasTerms(session.SearchQuery) && session.ShowFilter == ModShowFilter.All
             ? string.Empty
             : ModdingScreenText.Format(BmmText.SearchResultFoundFormat, "{0} found", session.SearchResults.Count);
     }

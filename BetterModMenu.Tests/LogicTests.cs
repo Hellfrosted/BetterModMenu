@@ -2822,5 +2822,234 @@ public class LogicTests
 
     private static ModDependencyProblem DependencyProblemFor(ModDependencyEvaluation evaluation, string modId, string dependencyId) =>
         evaluation.Checks.Single(check => check.Mod.Id == modId && check.DependencyId == dependencyId).Problem;
+    // ===== P3 search grammar (swarm/search) =====
+
+    private static ModSearchDocument[] SearchP3Documents()
+    {
+        return new[]
+        {
+            new ModSearchDocument("AlphaMod", "Alpha Mod")
+            {
+                Author = "Jane Doe",
+                Description = "Adds cards",
+                WorkshopId = "111",
+                Tags = new[] { "Cards", "QoL" },
+                AffectsGameplay = true,
+                Notes = "daily driver",
+                Alias = "alpha alias"
+            },
+            new ModSearchDocument("BetaMod", "Beta Mod")
+            {
+                Author = "Jane Smith",
+                Description = "Adds relics",
+                Tags = new[] { "Relics" },
+                Enabled = false,
+                Dependencies = new[] { "GammaLib" }
+            },
+            new ModSearchDocument("GammaLib", "Gamma Library")
+            {
+                Author = "Bob",
+                IsLibrary = true,
+                IsUncategorized = true
+            }
+        };
+    }
+
+    private static List<string> SearchP3SortedIds(IEnumerable<ModSearchResult> results)
+    {
+        return results.Select(result => result.ModId).OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    [TestMethod]
+    public void SearchGrammar_OrBindsTighterThanSpaceAnd()
+    {
+        var documents = new[]
+        {
+            new ModSearchDocument("One", "One") { Tags = new[] { "a" } },
+            new ModSearchDocument("Two", "Two") { Tags = new[] { "b", "c" } },
+            new ModSearchDocument("Three", "Three") { Tags = new[] { "b" } },
+            new ModSearchDocument("Four", "Four") { Tags = new[] { "a", "c" } }
+        };
+
+        // "(#a OR #b) #c", not "#a OR (#b #c)": One has #a but no #c, Three has #b but no #c.
+        CollectionAssert.AreEqual(
+            new[] { "Four", "Two" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "#a OR #b #c")));
+        CollectionAssert.AreEqual(
+            new[] { "Four", "Two" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "#a | #b #c")));
+    }
+
+    [TestMethod]
+    public void SearchGrammar_NegatedTagGroupAndWord()
+    {
+        var documents = new[]
+        {
+            new ModSearchDocument("OnlyQol", "Only Qol") { Tags = new[] { "QoL" } },
+            new ModSearchDocument("QolAndCards", "Qol And Cards") { Tags = new[] { "QoL", "Cards" } }
+        };
+
+        CollectionAssert.AreEqual(
+            new[] { "OnlyQol" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "#QoL -#Cards")));
+
+        CollectionAssert.AreEqual(
+            new[] { "GammaLib" },
+            SearchP3SortedIds(ModSearchRules.Search(SearchP3Documents(), "-(#cards OR #relics)")));
+
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod" },
+            SearchP3SortedIds(ModSearchRules.Search(SearchP3Documents(), "mod -beta")));
+    }
+
+    [TestMethod]
+    public void SearchGrammar_QuotedExactPrefersCaseSensitiveRawMatch()
+    {
+        var documents = new[]
+        {
+            new ModSearchDocument("ExactCaseMod", "ExactCase"),
+            new ModSearchDocument("LowerCaseMod", "exactcase")
+        };
+
+        var results = ModSearchRules.Search(documents, "\"ExactCase\"");
+
+        Assert.AreEqual(2, results.Count);
+        Assert.AreEqual("ExactCaseMod", results[0].ModId);
+        Assert.IsTrue(results[0].Score > results[1].Score, "case-sensitive raw hit should outscore the normalized fallback");
+        CollectionAssert.Contains(results[0].MatchFields.ToList(), "name");
+        CollectionAssert.Contains(results[1].MatchFields.ToList(), "name");
+
+        var phraseResults = ModSearchRules.Search(SearchP3Documents(), "\"Alpha Mod\"");
+        CollectionAssert.AreEqual(new[] { "AlphaMod" }, SearchP3SortedIds(phraseResults));
+    }
+
+    [TestMethod]
+    public void SearchGrammar_AuthorIsWholeAuthorOnly()
+    {
+        var documents = SearchP3Documents();
+
+        Assert.AreEqual(0, ModSearchRules.Search(documents, "@jane").Count);
+        Assert.AreEqual(0, ModSearchRules.Search(documents, "@Jane").Count);
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "@\"Jane Doe\"")));
+        CollectionAssert.AreEqual(
+            new[] { "GammaLib" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "@bob")));
+    }
+
+    [TestMethod]
+    public void SearchGrammar_BareStateWordsArePredicates()
+    {
+        var documents = SearchP3Documents();
+
+        CollectionAssert.AreEqual(new[] { "AlphaMod", "GammaLib" }, SearchP3SortedIds(ModSearchRules.Search(documents, "enabled")));
+        CollectionAssert.AreEqual(new[] { "BetaMod" }, SearchP3SortedIds(ModSearchRules.Search(documents, "disabled")));
+        CollectionAssert.AreEqual(new[] { "AlphaMod" }, SearchP3SortedIds(ModSearchRules.Search(documents, "workshop")));
+        CollectionAssert.AreEqual(new[] { "BetaMod", "GammaLib" }, SearchP3SortedIds(ModSearchRules.Search(documents, "local")));
+        CollectionAssert.AreEqual(new[] { "AlphaMod", "BetaMod", "GammaLib" }, SearchP3SortedIds(ModSearchRules.Search(documents, "installed")));
+        CollectionAssert.AreEqual(new[] { "GammaLib" }, SearchP3SortedIds(ModSearchRules.Search(documents, "uncategorized")));
+        CollectionAssert.AreEqual(new[] { "AlphaMod" }, SearchP3SortedIds(ModSearchRules.Search(documents, "note")));
+        CollectionAssert.AreEqual(new[] { "AlphaMod" }, SearchP3SortedIds(ModSearchRules.Search(documents, "renamed")));
+        CollectionAssert.AreEqual(new[] { "AlphaMod" }, SearchP3SortedIds(ModSearchRules.Search(documents, "gameplay")));
+        CollectionAssert.AreEqual(new[] { "GammaLib" }, SearchP3SortedIds(ModSearchRules.Search(documents, "library")));
+
+        var withDisabledNamedEnabled = SearchP3Documents().Concat(new[]
+        {
+            new ModSearchDocument("EnabledTweaks", "Enabled Tweaks") { Enabled = false }
+        }).ToArray();
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod", "GammaLib" },
+            SearchP3SortedIds(ModSearchRules.Search(withDisabledNamedEnabled, "enabled")));
+    }
+
+    [TestMethod]
+    public void SearchGrammar_LowercaseOperatorsOnlyBetweenNonWordTerms()
+    {
+        var rockAndStone = new ModSearchDocument("RockAndStone", "Rock and Stone");
+        var other = new ModSearchDocument("OtherMod", "Other Mod");
+        CollectionAssert.AreEqual(
+            new[] { "RockAndStone" },
+            SearchP3SortedIds(ModSearchRules.Search(new[] { rockAndStone, other }, "rock and stone")));
+
+        var documents = SearchP3Documents();
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod", "BetaMod" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "#cards or #relics")));
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "#cards and #qol")));
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "#cards not #relics")));
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod", "BetaMod" },
+            SearchP3SortedIds(ModSearchRules.Search(documents, "alpha OR beta")));
+    }
+
+    [TestMethod]
+    public void SearchGrammar_NeverThrowsOnGarbage()
+    {
+        var documents = SearchP3Documents();
+        string[] garbage =
+        {
+            "!!!", "(", ")", "((", "OR", "AND NOT", "-", "--", "\"unclosed", "#", "@", "#\"", "()",
+            "-(", "a OR", "OR b", "NOT", "#a OR", "((#a", "\"\"", "-#", "|", "|||", "a | | b", "#cards OR"
+        };
+
+        foreach (string query in garbage)
+        {
+            var results = ModSearchRules.Search(documents, query);
+            Assert.IsNotNull(results, query);
+            _ = ModSearchRules.HasTerms(query);
+        }
+
+        Assert.IsFalse(ModSearchRules.HasTerms("!!!"));
+        Assert.IsFalse(ModSearchRules.HasTerms("("));
+        Assert.IsFalse(ModSearchRules.HasTerms("\"\""));
+        Assert.IsTrue(ModSearchRules.HasTerms("#cards"));
+        Assert.AreEqual(0, ModSearchRules.Search(documents, "!!!").Count);
+        Assert.AreEqual(0, ModSearchRules.Search(documents, "-").Count);
+        CollectionAssert.Contains(
+            SearchP3SortedIds(ModSearchRules.Search(documents, "(#cards")),
+            "AlphaMod");
+    }
+
+    [TestMethod]
+    public void SearchGrammar_FoundInCollectsAllPositiveFields()
+    {
+        var documents = SearchP3Documents();
+
+        var results = ModSearchRules.Search(documents, "alpha jane");
+        Assert.AreEqual(1, results.Count);
+        Assert.AreEqual("AlphaMod", results[0].ModId);
+        CollectionAssert.Contains(results[0].MatchFields.ToList(), "name");
+        CollectionAssert.Contains(results[0].MatchFields.ToList(), "author");
+        string formatted = ModSearchRules.FormatMatchFields(results[0]);
+        StringAssert.Contains(formatted, "Matched mod name");
+        StringAssert.Contains(formatted, "Matched author");
+
+        var tagResults = ModSearchRules.Search(documents, "alpha #cards");
+        Assert.AreEqual(1, tagResults.Count);
+        CollectionAssert.Contains(tagResults[0].MatchFields.ToList(), "name");
+        CollectionAssert.Contains(tagResults[0].MatchFields.ToList(), "tag");
+    }
+
+    [TestMethod]
+    public void SearchGrammar_ShowFilterComposesWithSearch()
+    {
+        var documents = SearchP3Documents();
+
+        CollectionAssert.AreEqual(
+            new[] { "BetaMod" },
+            ModSearchRules.Evaluate(documents, "mod", ModShowFilter.Disabled).Select(result => result.ModId).ToList());
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod", "GammaLib" },
+            ModSearchRules.Evaluate(documents, string.Empty, ModShowFilter.Enabled).Select(result => result.ModId).ToList());
+        CollectionAssert.AreEqual(
+            new[] { "AlphaMod", "BetaMod", "GammaLib" },
+            ModSearchRules.Evaluate(documents, string.Empty, ModShowFilter.All).Select(result => result.ModId).ToList());
+    }
+
 
 }

@@ -287,9 +287,11 @@ internal static class ModdingScreenInfoPanelOps
         if (!session.SearchResults.TryGetValue(selectedModId, out var result))
             return string.Empty;
 
-        return string.IsNullOrWhiteSpace(result.MatchReasonKey)
-            ? result.MatchReason
-            : ModdingScreenText.Get(result.MatchReasonKey, result.MatchReason);
+        return result.MatchFields.Count > 1
+            ? ModSearchRules.FormatMatchFields(result)
+            : string.IsNullOrWhiteSpace(result.MatchReasonKey)
+                ? result.MatchReason
+                : ModdingScreenText.Get(result.MatchReasonKey, result.MatchReason);
     }
 
     private static string GetProviderName(ModConfigProviderKind provider)
